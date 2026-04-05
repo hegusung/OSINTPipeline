@@ -1,0 +1,6 @@
+# Minimal Lambda runtime — no AI filter (litellm/tiktoken), no web server
+aiosqlite>=0.20.0
+pydantic>=2.7.0
+aiohttp>=3.9.0
+boto3>=1.34
+python-whois>=0.9.0

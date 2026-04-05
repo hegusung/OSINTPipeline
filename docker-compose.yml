@@ -1,0 +1,65 @@
+version: "3.9"
+
+services:
+  # ── Lambda RIE (local execution mode) ──────────────────────────────────────
+  # Mirrors the AWS Lambda container locally using the Runtime Interface Emulator.
+  # Enabled when LAMBDA_MODE=local in settings (or LAMBDA_MODE env var).
+  # The osint-pipeline service calls http://osint-lambda:9000/... instead of boto3.
+  osint-lambda:
+    build:
+      context: .
+      dockerfile: Dockerfile.lambda
+      args:
+        LAMBDA_ARCH: ${LAMBDA_ARCH:-arm64}
+    container_name: osint-lambda
+    restart: unless-stopped
+    ports:
+      - "9001:8080"       # Lambda RIE listens on 8080 inside, mapped to 9001 outside
+    environment:
+      AWS_LAMBDA_FUNCTION_NAME: osint
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 3008
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 900
+    profiles:
+      - local-lambda       # only started when: docker compose --profile local-lambda up
+
+  osint-pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: osint-pipeline
+    restart: unless-stopped
+    ports:
+      - "8080:8000"
+    volumes:
+      - osint-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock        # Lambda auto-deploy: docker build/push
+      - /root/.openclaw/workspace/redinfra/osint-pipeline:/app/project:ro  # build context
+    environment:
+      # ── Database ──────────────────────────────────────────────────────────
+      DATA_DIR: /data
+      DB_PATH: /data/osint.db
+
+      # ── AI filtering ──────────────────────────────────────────────────────
+      # Swap these for OpenAI / Anthropic / any litellm-compatible provider
+      AI_MODEL:    ${AI_MODEL:-ollama/qwen2.5-7b-instruct}
+      AI_BASE_URL: ${AI_BASE_URL:-http://host.docker.internal:11434/v1}
+      AI_API_KEY:  ${AI_API_KEY:-ollama}
+
+      # ── Tool binary paths (default: system PATH) ──────────────────────────
+      SUBFINDER_BIN: subfinder
+      HTTPX_BIN:     pd-httpx
+      NUCLEI_BIN:    nuclei
+
+      # ── External API keys (optional) ──────────────────────────────────────
+      SHODAN_API_KEY: ${SHODAN_API_KEY:-}
+      SERPAPI_KEY: ${SERPAPI_KEY:-}
+      HUNTER_API_KEY: ${HUNTER_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+
+    # Allow access to host Ollama (Linux)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  osint-data:
+    driver: local

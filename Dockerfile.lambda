@@ -1,0 +1,237 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Dockerfile.lambda — OSINT Pipeline Lambda / RIE container
+#
+# Used for:
+#   • AWS Lambda (remote mode) — pushed to ECR via Settings → Force rebuild
+#   • Local Lambda RIE (local mode) — docker compose --profile local-lambda up
+#
+# ── How to add a new binary tool ─────────────────────────────────────────────
+#
+#   1. Find the pattern that matches your tool's release format below.
+#   2. Copy/paste the relevant block in the "Custom tools" section at the bottom
+#      of the RUN layer (before the `crosslinked` pip install line).
+#   3. Rebuild: docker compose --profile local-lambda up osint-lambda --build
+#
+#   Pattern A — ProjectDiscovery tool (GitHub releases, zip, arch-aware):
+#
+#     MYTOOL_VER=$(curl -s https://api.github.com/repos/OWNER/REPO/releases/latest \
+#                  | grep '"tag_name"' | head -1 | cut -d'"' -f4); \
+#     wget -qO /tmp/mytool.zip \
+#       "https://github.com/OWNER/REPO/releases/download/${MYTOOL_VER}/mytool_${MYTOOL_VER#v}_linux_${PD_ARCH}.zip"; \
+#     unzip -o /tmp/mytool.zip mytool -d /usr/local/bin/; \
+#     chmod +x /usr/local/bin/mytool; \
+#     rm /tmp/mytool.zip; \
+#
+#   Pattern B — Go binary (fixed version, tarball):
+#
+#     wget -qO /tmp/mytool.tar.gz \
+#       "https://example.com/mytool_linux_${PD_ARCH}.tar.gz"; \
+#     tar -xzf /tmp/mytool.tar.gz -C /usr/local/bin/ mytool; \
+#     chmod +x /usr/local/bin/mytool; \
+#     rm /tmp/mytool.tar.gz; \
+#
+#   Pattern C — Python package (pip):
+#
+#     pip install --no-cache-dir mypackage; \
+#
+#   Pattern D — System package (yum, Amazon Linux 2):
+#     Add to the `yum install -y` line at the top.
+#
+#   Pattern E — Git clone + make/pip install:
+#
+#     git clone --depth 1 https://github.com/OWNER/REPO /opt/mytool; \
+#     pip install --no-cache-dir -e /opt/mytool; \
+#
+# ── After adding a binary, create the Python tool wrapper ────────────────────
+#   See: backend/tools/_TEMPLATE.py
+#   The tool is auto-discovered — no __init__.py edit needed.
+#
+# ═══════════════════════════════════════════════════════════════════════════════
+
+ARG LAMBDA_ARCH=arm64
+FROM public.ecr.aws/lambda/python:3.11-${LAMBDA_ARCH}
+
+# ── System packages (Amazon Linux 2 / yum) ───────────────────────────────────
+# Add system-level deps here (C libs, compilers, CLI tools available via yum).
+RUN yum install -y \
+        curl wget unzip tar gzip git findutils \
+        whois \
+        nmap \
+    && yum clean all
+
+# ── Detect CPU architecture (used by all binary download blocks below) ────────
+RUN ARCH=$(uname -m); \
+    case "$ARCH" in \
+      x86_64)  PD_ARCH="amd64" ;; \
+      aarch64) PD_ARCH="arm64" ;; \
+      *)       PD_ARCH="amd64" ;; \
+    esac; \
+    echo "PD_ARCH=$PD_ARCH" > /tmp/arch.env
+
+# ── ProjectDiscovery tools ───────────────────────────────────────────────────
+# Each block: detect latest release, download, unzip, install, clean up.
+RUN . /tmp/arch.env; \
+    \
+    # ── subfinder ────────────────────────────────────────────────────────────
+    SF_VER=$(curl -s https://api.github.com/repos/projectdiscovery/subfinder/releases/latest \
+             | grep '"tag_name"' | head -1 | cut -d'"' -f4); \
+    echo "Installing subfinder ${SF_VER}"; \
+    wget -qO /tmp/sf.zip \
+      "https://github.com/projectdiscovery/subfinder/releases/download/${SF_VER}/subfinder_${SF_VER#v}_linux_${PD_ARCH}.zip"; \
+    unzip -o /tmp/sf.zip subfinder -d /usr/local/bin/; \
+    chmod +x /usr/local/bin/subfinder; \
+    rm /tmp/sf.zip; \
+    \
+    # ── dnsx ─────────────────────────────────────────────────────────────────
+    DNSX_VER=$(curl -s https://api.github.com/repos/projectdiscovery/dnsx/releases/latest \
+               | grep '"tag_name"' | head -1 | cut -d'"' -f4); \
+    echo "Installing dnsx ${DNSX_VER}"; \
+    wget -qO /tmp/dnsx.zip \
+      "https://github.com/projectdiscovery/dnsx/releases/download/${DNSX_VER}/dnsx_${DNSX_VER#v}_linux_${PD_ARCH}.zip"; \
+    unzip -o /tmp/dnsx.zip dnsx -d /usr/local/bin/; \
+    chmod +x /usr/local/bin/dnsx; \
+    rm /tmp/dnsx.zip; \
+    \
+    # ── httpx (installed as pd-httpx to avoid clash with Python httpx) ───────
+    HTTPX_VER=$(curl -s https://api.github.com/repos/projectdiscovery/httpx/releases/latest \
+                | grep '"tag_name"' | head -1 | cut -d'"' -f4); \
+    echo "Installing httpx ${HTTPX_VER}"; \
+    wget -qO /tmp/httpx.zip \
+      "https://github.com/projectdiscovery/httpx/releases/download/${HTTPX_VER}/httpx_${HTTPX_VER#v}_linux_${PD_ARCH}.zip"; \
+    unzip -o /tmp/httpx.zip httpx -d /usr/local/bin/; \
+    mv /usr/local/bin/httpx /usr/local/bin/pd-httpx; \
+    chmod +x /usr/local/bin/pd-httpx; \
+    rm /tmp/httpx.zip; \
+    \
+    # ── nuclei ────────────────────────────────────────────────────────────────
+    NUCLEI_VER=$(curl -s https://api.github.com/repos/projectdiscovery/nuclei/releases/latest \
+                 | grep '"tag_name"' | head -1 | cut -d'"' -f4); \
+    echo "Installing nuclei ${NUCLEI_VER}"; \
+    wget -qO /tmp/nuclei.zip \
+      "https://github.com/projectdiscovery/nuclei/releases/download/${NUCLEI_VER}/nuclei_${NUCLEI_VER#v}_linux_${PD_ARCH}.zip"; \
+    unzip -o /tmp/nuclei.zip nuclei -d /usr/local/bin/; \
+    chmod +x /usr/local/bin/nuclei; \
+    rm /tmp/nuclei.zip; \
+    \
+    # ── alterx ───────────────────────────────────────────────────────────────
+    ALTERX_VER=$(curl -s https://api.github.com/repos/projectdiscovery/alterx/releases/latest \
+                 | grep '"tag_name"' | head -1 | cut -d'"' -f4); \
+    echo "Installing alterx ${ALTERX_VER}"; \
+    wget -qO /tmp/alterx.zip \
+      "https://github.com/projectdiscovery/alterx/releases/download/${ALTERX_VER}/alterx_${ALTERX_VER#v}_linux_${PD_ARCH}.zip"; \
+    unzip -o /tmp/alterx.zip alterx -d /usr/local/bin/; \
+    chmod +x /usr/local/bin/alterx; \
+    rm /tmp/alterx.zip
+
+# ── Amass v4 (separate layer — uses zip with Pascal-case arch naming) ─────────
+RUN . /tmp/arch.env; \
+    AMASS_V4="v4.2.0"; \
+    echo "Installing amass ${AMASS_V4}"; \
+    wget -qO /tmp/amass.zip \
+      "https://github.com/owasp-amass/amass/releases/download/${AMASS_V4}/amass_Linux_${PD_ARCH}.zip"; \
+    unzip -o /tmp/amass.zip -d /tmp/amass_v4/; \
+    find /tmp/amass_v4 -name amass -type f | head -1 | xargs -I{} mv {} /usr/local/bin/amass; \
+    chmod +x /usr/local/bin/amass; \
+    rm -rf /tmp/amass.zip /tmp/amass_v4/
+
+# ── Python tools (pip) ────────────────────────────────────────────────────────
+# Add `pip install mypackage` lines here for Python-based tools.
+RUN pip install --no-cache-dir \
+        crosslinked
+
+# ── massdns (puredns backend — build from source, no prebuilt arm64 binary) ───
+RUN yum install -y gcc make && yum clean all
+RUN git clone --depth 1 https://github.com/blechschmidt/massdns /tmp/massdns && \
+    make -C /tmp/massdns && \
+    cp /tmp/massdns/bin/massdns /usr/local/bin/massdns && \
+    chmod +x /usr/local/bin/massdns && \
+    rm -rf /tmp/massdns && \
+    echo "massdns $(massdns --version 2>&1 | head -1) installed"
+
+# ── puredns (DNS mass resolver — used by alterx_tool to filter permutations) ──
+RUN . /tmp/arch.env; \
+    PUREDNS_VER=$(curl -s https://api.github.com/repos/d3mondev/puredns/releases/latest \
+                  | grep '"tag_name"' | head -1 | cut -d'"' -f4); \
+    echo "Installing puredns ${PUREDNS_VER}"; \
+    PDNS_ARCH=$([ "${PD_ARCH}" = "arm64" ] && echo "arm64" || echo "amd64"); \
+    wget -qO /tmp/puredns.tgz \
+      "https://github.com/d3mondev/puredns/releases/download/${PUREDNS_VER}/puredns-Linux-${PDNS_ARCH}.tgz"; \
+    tar -xzf /tmp/puredns.tgz -C /usr/local/bin/ puredns; \
+    chmod +x /usr/local/bin/puredns; \
+    rm /tmp/puredns.tgz; \
+    puredns --version; \
+    \
+    # Bundled public resolvers list (used by puredns) \
+    mkdir -p /opt/resolvers; \
+    wget -qO /opt/resolvers/resolvers.txt \
+      "https://raw.githubusercontent.com/trickest/resolvers/main/resolvers.txt" || \
+    printf "1.1.1.1\n8.8.8.8\n9.9.9.9\n8.8.4.4\n1.0.0.1\n208.67.222.222\n208.67.220.220\n" \
+      > /opt/resolvers/resolvers.txt; \
+    echo "Resolvers: $(wc -l < /opt/resolvers/resolvers.txt) loaded"
+
+# ── DNS bruteforce wordlists (cached in image for fast startup) ───────────────
+RUN mkdir -p /opt/wordlists && \
+    echo "Downloading SecLists top-5000..."; \
+    wget -qO /opt/wordlists/seclists-top5000.txt \
+      "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Discovery/DNS/subdomains-top1million-5000.txt" || \
+    echo "Failed to download SecLists"; \
+    echo "Downloading OneListForAll short (full list, ~2M entries)..."; \
+    # onelistforallmicro: 2M entries
+    wget -qO /opt/wordlists/onelistforallshort.txt \
+      "https://raw.githubusercontent.com/six2dez/OneListForAll/main/onelistforallshort.txt" || \
+    echo "Failed to download OneListForAll short"; \
+    # onelistforallmicro:  entries
+    wget -qO /opt/wordlists/onelistforallmicro.txt \
+      "https://raw.githubusercontent.com/six2dez/OneListForAll/main/onelistforallmicro.txt" || \
+    echo "Failed to download OneListForAll micro"; \
+    # best-dns-wordlist: 9M entries
+    wget -qO /opt/wordlists/best-dns-wordlist.txt \
+      "https://wordlists-cdn.assetnote.io/data/manual/best-dns-wordlist.txt" || \
+    echo "Failed to download best-dns-wordlist"; \
+    # standard = seclists top-5k + onelistforallmicro (deduplicated) \
+    cat /opt/wordlists/seclists-top5000.txt /opt/wordlists/onelistforallmicro.txt 2>/dev/null \
+      | grep -v '^#' | grep -v '\.' | sort -u \
+      > /opt/wordlists/dns_bruteforce_merged.txt; \
+    echo "Standard wordlist: $(wc -l < /opt/wordlists/dns_bruteforce_merged.txt) words"; \
+    echo "Quick wordlist (seclists only): $(wc -l < /opt/wordlists/seclists-top5000.txt) words"; \
+    echo "Full wordlist (onelistforallshort): $(wc -l < /opt/wordlists/onelistforallshort.txt) words"
+
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ CUSTOM TOOLS — add your tools below this line
+# │ Use the patterns documented at the top of this file.
+# │ Each tool gets its own RUN layer for better cache reuse.
+# │
+# │ Example (Pattern A — GitHub release binary):
+# │
+# │ RUN . /tmp/arch.env; \
+# │     MYTOOL_VER=$(curl -s https://api.github.com/repos/OWNER/REPO/releases/latest \
+# │                  | grep '"tag_name"' | head -1 | cut -d'"' -f4); \
+# │     wget -qO /tmp/mytool.zip \
+# │       "https://github.com/OWNER/REPO/releases/download/${MYTOOL_VER}/mytool_${MYTOOL_VER#v}_linux_${PD_ARCH}.zip"; \
+# │     unzip -o /tmp/mytool.zip mytool -d /usr/local/bin/; \
+# │     chmod +x /usr/local/bin/mytool; \
+# │     rm /tmp/mytool.zip
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+
+# ── Python dependencies ───────────────────────────────────────────────────────
+RUN pip install --upgrade pip
+COPY backend/requirements.lambda.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+# ── Application code ──────────────────────────────────────────────────────────
+COPY backend/ ${LAMBDA_TASK_ROOT}/
+
+# ── Bust browser cache on rebuild ─────────────────────────────────────────────
+RUN TS=$(date +%s) && \
+    sed -i "s/app\.js?v=[0-9]*/app.js?v=${TS}/g; s/style\.css?v=[0-9]*/style.css?v=${TS}/g" \
+    ${LAMBDA_TASK_ROOT}/frontend/index.html 2>/dev/null || true
+
+# ── Environment ───────────────────────────────────────────────────────────────
+ENV DATA_DIR=/tmp/osint-pipeline
+ENV DB_PATH=/tmp/osint-pipeline/osint.db
+ENV HOME=/tmp
+ENV HTTPX_BIN=pd-httpx
+
+# ── Lambda handler ────────────────────────────────────────────────────────────
+CMD ["lambda_handler.handler"]

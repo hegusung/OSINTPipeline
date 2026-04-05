@@ -1,0 +1,89 @@
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.tox/
+venv/
+.venv/
+env/
+*.venv
+
+# ── Secrets & environment files ───────────────────────────────────────────────
+# Never commit credentials — use the Settings UI (stored in SQLite)
+.env
+.env.*
+!.env.example
+*.secret
+secrets/
+credentials/
+
+# ── Database & runtime data ───────────────────────────────────────────────────
+*.db
+*.sqlite
+*.sqlite3
+data/
+/data/
+
+# ── Temp / scan artefacts ─────────────────────────────────────────────────────
+# dnsx/subfinder/alterx write temp files here
+backend/data/
+/tmp/osint-pipeline/
+
+# ── Backup files (created by Dehya during refactoring) ───────────────────────
+*.bak
+*.bak-*
+backend/api/routes.py.bak-*
+
+# ── Docker ────────────────────────────────────────────────────────────────────
+# Don't commit built images or layer caches
+.docker/
+
+# ── Node / frontend tooling ───────────────────────────────────────────────────
+# (project uses vanilla JS — no node_modules expected, but just in case)
+node_modules/
+.npm/
+.yarn/
+dist/
+.parcel-cache/
+
+# ── Editor & OS files ─────────────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
+desktop.ini
+.Spotlight-V100
+.Trashes
+
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.classpath
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ── Test / coverage ───────────────────────────────────────────────────────────
+.coverage
+coverage.xml
+htmlcov/
+.hypothesis/
+
+# ── Lambda / AWS artefacts ────────────────────────────────────────────────────
+# ECR push tags and deploy state are ephemeral
+lambda_deploy_state.json
+.lambda_cache/

@@ -1,0 +1,9 @@
+fastapi>=0.111.0
+uvicorn[standard]>=0.29.0
+aiosqlite>=0.20.0
+pydantic>=2.7.0
+litellm>=1.40.0
+python-multipart>=0.0.9
+aiohttp>=3.9.0
+crosslinked>=0.2.1
+boto3>=1.34

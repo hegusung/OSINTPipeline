@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title id="page-title">OSINT Pipeline</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="style.css?v=1775400003" />
+</head>
+<body>
+<div id="app">
+
+  <!-- ── Header ─────────────────────────────────────────────────────────── -->
+  <header>
+    <div class="logo" id="app-name">⬡ OSINT<span>Pipeline</span></div>
+    <nav id="main-nav">
+      <a href="#missions" id="nav-missions" class="nav-link active">Missions</a>
+      <a href="#tools" id="nav-tools" class="nav-link">Tools</a>
+      <a href="#logs" id="nav-logs" class="nav-link">Logs</a>
+      <a href="#settings" id="nav-settings" class="nav-link">⚙ Settings</a>
+    </nav>
+    <div id="ws-status">
+      <span class="dot" id="ws-dot"></span>
+      <span id="ws-label">idle</span>
+    </div>
+  </header>
+
+  <!-- ── Mission List Page ─────────────────────────────────────────────── -->
+  <div id="missions-page" style="display:none;">
+    <div id="missions-page-content">
+      <div class="missions-page-header">
+        <div>
+          <h2>Missions</h2>
+          <p class="missions-page-subtitle">Manage OSINT missions and their targets</p>
+        </div>
+        <button id="btn-new-mission" class="btn-primary">✚ New Mission</button>
+      </div>
+      <div id="missions-grid" class="missions-grid">
+        <div class="empty-state">Loading missions…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Mission View Page ─────────────────────────────────────────────── -->
+  <div id="mission-view-page" style="display:none;">
+    <div id="mission-view-content">
+      <!-- Header -->
+      <div class="mv-header">
+        <button class="mv-back-btn" id="mv-back">← Missions</button>
+        <div class="mv-title-block">
+          <h2 id="mv-name"></h2>
+          <p id="mv-desc" class="mv-desc"></p>
+          <div id="mv-scope-row" class="mv-scope-row" style="display:none;">
+            <span class="mv-scope-label">Scope:</span>
+            <span id="mv-scope" class="mv-scope-val"></span>
+          </div>
+        </div>
+        <div class="mv-header-actions">
+          <button class="btn-danger-sm" id="mv-btn-delete">🗑 Delete Mission</button>
+        </div>
+      </div>
+
+      <!-- Inputs section -->
+      <div class="mv-inputs-section">
+        <div class="mv-inputs-header">
+          <span class="mv-section-title">Inputs</span>
+          <button class="btn-sm" id="mv-btn-add-input">＋ Add Input</button>
+        </div>
+        <div id="mv-inputs-list" class="mv-inputs-list"></div>
+      </div>
+
+      <!-- Tabs -->
+      <div class="mv-tabs">
+        <button class="mv-tab active" data-tab="scans">Scans</button>
+        <button class="mv-tab" data-tab="dashboard">Dashboard</button>
+        <button class="mv-tab" data-tab="knowledge">Knowledge</button>
+      </div>
+
+      <!-- Scans tab -->
+      <div id="mv-tab-scans" class="mv-tab-panel">
+        <div class="mv-scans-toolbar">
+          <button class="btn-primary" id="mv-btn-new-scan">▶ New Scan</button>
+        </div>
+        <div id="mv-scans-list" class="mv-scans-list">
+          <div class="empty-state">No scans yet.</div>
+        </div>
+      </div>
+
+      <!-- Dashboard tab -->
+      <div id="mv-tab-dashboard" class="mv-tab-panel" style="display:none;">
+        <div id="mv-dashboard-body">
+          <div class="empty-state">Loading…</div>
+        </div>
+      </div>
+
+      <!-- Knowledge tab -->
+      <div id="mv-tab-knowledge" class="mv-tab-panel" style="display:none;">
+        <div id="mv-knowledge-body">
+          <div class="empty-state">Loading…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Scan View (nested under mission) ──────────────────────────────── -->
+  <div id="scan-view-page" style="display:none;">
+    <div id="scan-main-area">
+      <div id="scan-topbar">
+        <button class="sv-back-btn" id="sv-back">← Mission</button>
+        <span id="status-icon">⬡</span>
+        <span id="status-text">Ready</span>
+        <span id="status-target"></span>
+        <button id="btn-stop" disabled>⏹ STOP</button>
+        <button id="btn-resume" disabled>↩ RESUME</button>
+      </div>
+      <div id="dag-view" style="display:none;"></div>
+      <div id="invocations-container"></div>
+      <div id="scan-view"></div>
+    </div>
+  </div>
+
+  <!-- ── Logs Page ─────────────────────────────────────────────────────── -->
+  <div id="logs-page" style="display:none;">
+    <div id="logs-page-content">
+      <div class="log-page-header">
+        <h2>Invocation Logs</h2>
+        <p class="log-page-subtitle">Chronological log of all tool invocations — inputs, outputs, and timing</p>
+      </div>
+      <div class="log-filter-bar">
+        <div class="log-filter-left">
+          <select id="log-scan-select">
+            <option value="">Select a scan…</option>
+          </select>
+          <select id="log-status-filter">
+            <option value="">All statuses</option>
+            <option value="completed">Completed</option>
+            <option value="failed">Failed</option>
+            <option value="running">Running</option>
+            <option value="pending">Pending</option>
+          </select>
+          <input type="text" id="log-search" placeholder="Search inputs/outputs…" autocomplete="off" />
+        </div>
+        <div class="log-filter-tools" id="log-tool-filter">
+          <!-- tool checkboxes populated dynamically -->
+        </div>
+      </div>
+      <div id="log-stats-bar" class="log-stats-bar" style="display:none;"></div>
+      <div id="log-timeline" class="log-timeline">
+        <div class="empty-state">Select a scan to view its logs.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Settings Page ────────────────────────────────────────────────── -->
+  <div id="settings-page" style="display:none;">
+    <div id="settings-page-content">
+      <div class="settings-header">
+        <h2>Settings</h2>
+        <p class="settings-subtitle">API keys and configuration — stored securely in the local database</p>
+      </div>
+      <div id="settings-body"></div>
+    </div>
+  </div>
+
+  <!-- ── Tools Page ────────────────────────────────────────────────────── -->
+  <div id="tools-page" style="display:none;">
+    <div id="tools-page-content">
+      <div class="tools-page-header">
+        <h2>Tool Registry</h2>
+        <p class="tools-page-subtitle">All available OSINT tools with their data flow (input → output types)</p>
+      </div>
+      <div id="tools-page-body"></div>
+    </div>
+  </div>
+
+  <!-- ── New Mission Modal ─────────────────────────────────────────────── -->
+  <div id="modal-new-mission" class="modal-overlay" style="display:none;">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span class="modal-title">✚ New Mission</span>
+        <button class="modal-close" id="modal-nm-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label>Name <span class="required">*</span></label>
+          <input type="text" id="nm-name" placeholder="e.g. Target Corp Recon" autocomplete="off" />
+        </div>
+        <div class="form-row">
+          <label>Description</label>
+          <textarea id="nm-desc" placeholder="Description, scope, objectives… (optional)" rows="4" autocomplete="off"></textarea>
+        </div>
+        <div class="form-row">
+          <label>Inputs</label>
+          <div id="nm-inputs-list" class="nm-inputs-list"></div>
+          <button class="btn-sm mt-4" id="nm-btn-add-input">＋ Add Input</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-cancel" id="modal-nm-cancel">Cancel</button>
+        <button class="btn-primary" id="modal-nm-submit">Create Mission</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── New Scan Modal ────────────────────────────────────────────────── -->
+  <div id="modal-new-scan" class="modal-overlay" style="display:none;">
+    <div class="modal-box modal-box-wide">
+      <div class="modal-header">
+        <span class="modal-title">▶ New Scan</span>
+        <button class="modal-close" id="modal-ns-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-hint" id="ns-mission-hint"></p>
+        <div class="form-row">
+          <label>Tools</label>
+          <div id="ns-tool-categories">
+            <div class="loading-tools">Loading tools…</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-cancel" id="modal-ns-cancel">Cancel</button>
+        <button class="btn-primary" id="modal-ns-submit">▶ Start Scan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Add Input Modal ───────────────────────────────────────────────── -->
+  <div id="modal-add-input" class="modal-overlay" style="display:none;">
+    <div class="modal-box modal-box-sm">
+      <div class="modal-header">
+        <span class="modal-title">＋ Add Input</span>
+        <button class="modal-close" id="modal-ai-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label>Type</label>
+          <select id="ai-type" class="modal-select">
+            <option value="domain">Domain</option>
+            <option value="ip">IP</option>
+            <option value="url">URL</option>
+            <option value="email">Email</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label>Value <span class="required">*</span></label>
+          <input type="text" id="ai-value" placeholder="example.com" autocomplete="off" spellcheck="false" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-cancel" id="modal-ai-cancel">Cancel</button>
+        <button class="btn-primary" id="modal-ai-submit">Add</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+<script src="app.js?v=1775400003"></script>
+</body>
+</html>
