@@ -77,6 +77,7 @@ ALTER TABLE tool_runs ADD COLUMN inputs_json TEXT
 
 ALTER_TOOL_RUNS_STDOUT = "ALTER TABLE tool_runs ADD COLUMN raw_stdout TEXT"
 ALTER_TOOL_RUNS_STDERR = "ALTER TABLE tool_runs ADD COLUMN raw_stderr TEXT"
+ALTER_SCANS_TOOL_OPTIONS = "ALTER TABLE scans ADD COLUMN tool_options TEXT NOT NULL DEFAULT '{}'"
 
 CREATE_RESULTS = """
 CREATE TABLE IF NOT EXISTS results (
@@ -207,7 +208,7 @@ async def init_db() -> None:
             pass
 
         # Idempotent migrations: add columns if missing
-        for stmt in [ALTER_TOOL_RUNS_INVOCATION_ID, ALTER_TOOL_RUNS_INPUTS_JSON, ALTER_TOOL_RUNS_STDOUT, ALTER_TOOL_RUNS_STDERR, ALTER_RESULTS_VALUE, ALTER_RESULTS_MISSION_ID]:
+        for stmt in [ALTER_TOOL_RUNS_INVOCATION_ID, ALTER_TOOL_RUNS_INPUTS_JSON, ALTER_TOOL_RUNS_STDOUT, ALTER_TOOL_RUNS_STDERR, ALTER_RESULTS_VALUE, ALTER_RESULTS_MISSION_ID, ALTER_SCANS_TOOL_OPTIONS]:
             try:
                 await db.execute(stmt)
             except Exception:
@@ -461,12 +462,13 @@ async def create_scan(
     target: str,
     tools: list[str],
     mission_id: Optional[str] = None,
+    tool_options: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     now = _now()
     async with _connect() as db:
         await db.execute(
-            "INSERT INTO scans (id, target, tools, status, mission_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
-            (scan_id, target, json.dumps(tools), "pending", mission_id, now, now),
+            "INSERT INTO scans (id, target, tools, tool_options, status, mission_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            (scan_id, target, json.dumps(tools), json.dumps(tool_options or {}), "pending", mission_id, now, now),
         )
         await db.commit()
     return await get_scan(scan_id)  # type: ignore[return-value]
@@ -490,6 +492,7 @@ async def get_scan(scan_id: str) -> Optional[dict[str, Any]]:
         return None
     d = dict(row)
     d["tools"] = json.loads(d["tools"])
+    d["tool_options"] = json.loads(d.get("tool_options") or "{}")
     d["tool_runs"] = await get_tool_runs(scan_id)
     return d
 
@@ -507,6 +510,7 @@ async def get_active_scan_for_mission(mission_id: str) -> Optional[dict[str, Any
         return None
     d = dict(row)
     d["tools"] = json.loads(d["tools"])
+    d["tool_options"] = json.loads(d.get("tool_options") or "{}")
     return d
 
 
@@ -519,6 +523,7 @@ async def list_scans() -> list[dict[str, Any]]:
     for row in rows:
         d = dict(row)
         d["tools"] = json.loads(d["tools"])
+        d["tool_options"] = json.loads(d.get("tool_options") or "{}")
         result.append(d)
     return result
 
@@ -703,6 +708,8 @@ SETTINGS_KEYS = [
     "SHODAN_API_KEY",
     "SERPAPI_KEY",
     "HUNTER_API_KEY",
+    "ROCKETREACH_API_KEY",
+    "APOLLO_API_KEY",
     "GITHUB_TOKEN",
     "AI_MODEL",
     "AI_BASE_URL",

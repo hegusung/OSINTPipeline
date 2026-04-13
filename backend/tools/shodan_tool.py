@@ -13,13 +13,14 @@ from tools.base import BaseTool, DataType, StreamCallback, ToolCategory, ToolRes
 
 
 class ShodanTool(BaseTool):
+    supports_lambda: bool = False
     name: str = "shodan"
     description: str = "Shodan internet-wide scan data (requires SHODAN_API_KEY)"
     category: ToolCategory = ToolCategory.PASSIVE_RECON
     requires_ai_filter: bool = False
     input_types: list[DataType] = [DataType.DOMAIN]
     output_types: list[DataType] = [DataType.IP, DataType.PORT]
-    phase: int = 0
+    phase: int = 1
     api_keys: list = [{'key': 'SHODAN_API_KEY', 'label': 'Shodan API Key', 'hint_url': 'https://account.shodan.io/'}]
     display_columns: list[str] = ['ip', 'port', 'protocol', 'service', 'banner', 'vulns']
 
@@ -95,10 +96,26 @@ class ShodanTool(BaseTool):
                         if on_result:
                             await on_result(item)
 
-        except Exception as exc:
+        except aiohttp.ClientResponseError as exc:
+            if exc.status == 401:
+                msg = "Shodan authentication failed (invalid API key)"
+            elif exc.status == 403:
+                msg = "Shodan access denied (API key invalid or plan does not include this endpoint)"
+            elif exc.status == 429:
+                msg = "Shodan rate limit exceeded"
+            else:
+                msg = f"Shodan API error HTTP {exc.status}"
+            print(f"[shodan] error={msg}", flush=True)
             return ToolResult(
                 tool=self.name,
-                error=f"Shodan API error: {exc}",
+                error=msg,
+                duration_s=time.monotonic() - start,
+            )
+        except Exception as exc:
+            print(f"[shodan] unexpected_error={exc}", flush=True)
+            return ToolResult(
+                tool=self.name,
+                error=f"Shodan API error: {type(exc).__name__}",
                 duration_s=time.monotonic() - start,
             )
 

@@ -196,6 +196,32 @@ RUN mkdir -p /opt/wordlists && \
     echo "Quick wordlist (seclists only): $(wc -l < /opt/wordlists/seclists-top5000.txt) words"; \
     echo "Full wordlist (onelistforallshort): $(wc -l < /opt/wordlists/onelistforallshort.txt) words"
 
+# ── gotator (subdomain permutation — compiled from source via Go) ────────────
+# Step 1: install Go toolchain
+RUN . /tmp/arch.env && \
+    wget -qO /tmp/go.tgz "https://go.dev/dl/go1.22.4.linux-${PD_ARCH}.tar.gz" && \
+    tar -C /usr/local -xzf /tmp/go.tgz && \
+    rm /tmp/go.tgz && \
+    /usr/local/go/bin/go version
+
+# Step 2: clone + build gotator manually
+RUN yum install -y git && \
+    git clone --depth 1 https://github.com/Josue87/gotator /tmp/gotator && \
+    cd /tmp/gotator && \
+    GOPATH=/tmp/gopath /usr/local/go/bin/go build -o /usr/local/bin/gotator . && \
+    chmod +x /usr/local/bin/gotator && \
+    rm -rf /tmp/gotator /tmp/gopath && \
+    ls -la /usr/local/bin/gotator
+
+# Step 3: cleanup Go toolchain (not needed at runtime)
+RUN rm -rf /tmp/gopath /usr/local/go
+
+# ── regulator (Python ML-based DNS permutation) ───────────────────────────────
+RUN yum install -y gcc gcc-c++ python3-devel && \
+    git clone --depth 1 https://github.com/cramppet/regulator /opt/regulator && \
+    pip install --no-cache-dir dank datrie dnspython tldextract editdistance && \
+    echo "regulator installed at /opt/regulator"
+
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ CUSTOM TOOLS — add your tools below this line
 # │ Use the patterns documented at the top of this file.

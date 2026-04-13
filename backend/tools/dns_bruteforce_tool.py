@@ -56,7 +56,7 @@ class DnsBruteforceTool(BaseTool):
         "using puredns (SecLists + OneListForAll, recursive up to depth 2)"
     )
     category: ToolCategory = ToolCategory.ACTIVE_RECON
-    phase: int = 0
+    phase: int = 1
     input_types:  list[DataType] = [DataType.DOMAIN]
     output_types: list[DataType] = [DataType.DOMAIN]
     display_columns: list[str] = ["host", "depth"]

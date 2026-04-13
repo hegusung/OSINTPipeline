@@ -83,6 +83,30 @@ class ToolResult:
 StreamCallback = Callable[[dict[str, Any]], asyncio.Future[None]]
 
 
+def make_result(
+    data_type: str,
+    value: Any,
+    *,
+    source: str,
+    display: bool = True,
+    **fields: Any,
+) -> dict[str, Any]:
+    """Create a normalized result payload shared by tools.
+
+    Ensures `_type`, `value`, and `source` are consistently present.
+    `value` is always stringified for stable dedup/storage.
+    """
+    item: dict[str, Any] = {
+        "_type": data_type,
+        "value": "" if value is None else str(value),
+        "source": source,
+    }
+    if not display:
+        item["_display"] = False
+    item.update(fields)
+    return item
+
+
 class BaseTool(ABC):
     """Every OSINT tool must subclass this."""
     supports_lambda: bool = True  # Can this tool run remotely on Lambda?

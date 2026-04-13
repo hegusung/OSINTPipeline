@@ -22,6 +22,7 @@ Tools run remotely on **AWS Lambda** (remote mode), a local **Lambda RIE contain
 - [Tool Configuration Reference](#tool-configuration-reference)
 - [API Reference](#api-reference)
 - [Frontend Customisation](#frontend-customisation)
+- [Roadmap](#roadmap)
 - [Legal Notice](#legal-notice)
 
 ---
@@ -33,9 +34,12 @@ Tools run remotely on **AWS Lambda** (remote mode), a local **Lambda RIE contain
 - **Auto-discovery** — drop a file in `backend/tools/` and it appears in the UI automatically
 - **Live streaming** — results appear as each tool produces them, via WebSocket
 - **Parallel Lambda dispatch** — tools split their work across multiple simultaneous Lambda invocations via `generate_invocations()`
+- **Mission knowledge graph mindset** — every new scan reuses prior mission findings as context, while clearly marking already-known vs newly-discovered results
+- **Per-tool runtime options** — tools can expose scan-time options (profiles, limits, modes); selected values are persisted with the scan and displayed in the detailed scan view
 - **False positive tagging** — mark results as FP from the Dashboard; FP items are excluded from tool context in future scans
 - **Stop & Resume** — stop a running scan mid-pipeline and resume it later, preserving all prior results
 - **AI false-positive filtering** — configurable LLM filter per tool (Ollama / OpenAI / Anthropic)
+- **Live logs & detailed scan view** — DAG, per-tool status, invocation logs, lazy-loaded results, and resumable scan states (`running`, `stopped`, `interrupted`, `failed`, `completed`)
 - **Dark terminal UI** — vanilla JS, no framework
 
 ---
@@ -137,6 +141,15 @@ False positives are mission-scoped (not per-tool).
 | **Knowledge** | Same data, FP excluded — what the next scan will see as context. |
 
 Both Dashboard and Knowledge show **seed inputs** (marked with a `seed` badge) at the top of each data type group.
+
+### Detailed scan view
+
+Clicking a scan opens the execution view with:
+- a **DAG panel** showing the tools involved in the scan
+- a **per-tool results block** with live status and lazy-loaded result tables
+- **invocation blocks** for tools dispatched in parallel
+- **selected tool options** rendered directly on the corresponding tool block (for example a chosen bruteforce or nmap profile)
+- clear handling of **running / stopped / interrupted / failed / completed** states
 
 ---
 
@@ -361,6 +374,31 @@ Use in a tool: `category: ToolCategory = ToolCategory.CLOUD`
 | `supports_lambda`    | `bool`           | `True`     | Can run on Lambda                                      |
 | `lambda_strategy`    | `str`            | `"single"` | Fallback if `generate_invocations` not defined         |
 | `lambda_batch_size`  | `int`            | `100`      | Chunk size used in `generate_invocations`              |
+| `options`            | `list[dict]`     | `[]`       | Per-scan tool options exposed in the UI                |
+
+### Per-tool options
+
+Tools can expose scan-time options directly in the **New Scan** modal.
+
+Example:
+
+```python
+options = [
+    {
+        "key": "profile",
+        "label": "Profile",
+        "type": "select",
+        "default": "standard",
+        "choices": [
+            {"value": "quick", "label": "Quick"},
+            {"value": "standard", "label": "Standard"},
+            {"value": "full", "label": "Full"},
+        ],
+    }
+]
+```
+
+Selected values are sent in `tool_options`, stored with the scan, injected into the tool context as `context["_tool_options"]`, and shown back in the detailed scan view.
 
 ---
 
@@ -385,11 +423,11 @@ Use in a tool: `category: ToolCategory = ToolCategory.CLOUD`
 |--------|-----------------------------|----------------------------------------------------|
 | POST   | `/scans`                    | Start scan `{mission_id, tools?, tool_options?}`   |
 | GET    | `/scans`                    | List all scans                                     |
-| GET    | `/scans/{id}`               | Scan details + tool run summaries                  |
+| GET    | `/scans/{id}`               | Scan details + tool run summaries + persisted `tool_options` |
 | GET    | `/scans/{id}/results`       | Results (`?tool=dnsx&limit=200&offset=0`)          |
 | GET    | `/scans/{id}/log`           | Invocation log                                     |
 | POST   | `/scans/{id}/stop`          | Request stop                                       |
-| POST   | `/scans/{id}/resume`        | Resume stopped/interrupted scan                    |
+| POST   | `/scans/{id}/resume`        | Resume stopped/interrupted/failed scan             |
 | WS     | `/ws/{scan_id}`             | Live events stream                                 |
 
 ### Results
@@ -410,6 +448,7 @@ scan_stopping       stop requested
 scan_stopped        scan halted
 scan_resumed        resumed from prior results
 scan_completed      all phases done
+error               tool / scan level error event
 ```
 
 ---
@@ -418,6 +457,15 @@ scan_completed      all phases done
 
 The UI reads all configuration dynamically from `GET /tools`. No JS edits needed for:
 - App name, phase labels, categories, display columns, input types
+- tool registry cards
+- per-tool scan options declared in backend tool definitions
+
+The main frontend surfaces are:
+- **Missions** — mission CRUD, inputs, scan launch
+- **Detailed Scan View** — DAG, per-tool result panels, invocation panels, stop/resume
+- **Logs** — chronological invocation explorer with inputs/outputs and timings
+- **Settings** — API keys, execution mode, Lambda deployment
+- **Tools** — registry / documentation view generated from backend metadata
 
 To change colours: edit `frontend/style.css`. CSS variables are at the top:
 
@@ -431,6 +479,29 @@ To change colours: edit `frontend/style.css`. CSS variables are at the top:
 ```
 
 ---
+
+## Roadmap
+
+### Near term
+- add a lightweight **scan summary header** (duration, tools run, results count, options used)
+- expose **tool option chips** in the mission scan list, not only in the detailed scan view
+- make **resume behaviour** more explicit in the UI (what will rerun vs what is already complete)
+- add **empty-state guidance** when a tool returns no results
+- improve **cache busting / release polish** for frontend assets after deploys
+
+### Mid term
+- add **export** capabilities (CSV / JSON / report bundles) at scan and mission level
+- support **saved scan presets** (selected tools + options)
+- add **advanced filtering** in Dashboard / Knowledge / Logs
+- improve **error surfaces** with actionable remediation hints (missing API key, Lambda timeout, tool binary missing)
+- expose **per-tool timing and invocation counts** in the mission scan list
+
+### Longer term
+- introduce a clearer **knowledge graph / entity pivot** workflow across domains, IPs, emails, people, ports, vulns
+- add **diff between scans** to highlight what changed since the previous run
+- support **multi-target / batched missions** with clearer scope visualisation
+- add **report generation** suitable for client delivery
+- add **auth / multi-user hardening** if the project graduates beyond personal use
 
 ## Legal Notice
 

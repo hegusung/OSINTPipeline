@@ -9,12 +9,35 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nmap \
     whois \
     python3-pip \
+    python3-venv \
     git \
     gcc \
     make \
     libc6-dev \
-    && pip3 install --break-system-packages theHarvester 2>/dev/null || true \
-    && rm -rf /var/lib/apt/lists/*
+    build-essential \
+    libssl-dev \
+    zlib1g-dev \
+    libbz2-dev \
+    libreadline-dev \
+    libsqlite3-dev \
+    libncursesw5-dev \
+    xz-utils \
+    tk-dev \
+    libxml2-dev \
+    libxmlsec1-dev \
+    libffi-dev \
+    liblzma-dev \
+    && git clone --depth 1 https://github.com/pyenv/pyenv.git /opt/pyenv \
+    && export PYENV_ROOT=/opt/pyenv \
+    && export PATH="$PYENV_ROOT/bin:$PATH" \
+    && eval "$(pyenv init -)" \
+    && pyenv install 3.12.10 \
+    && PY312_BIN="$PYENV_ROOT/versions/3.12.10/bin" \
+    && "$PY312_BIN/python3.12" -m venv /opt/theharvester-venv \
+    && /opt/theharvester-venv/bin/pip install --upgrade pip setuptools wheel \
+    && /opt/theharvester-venv/bin/pip install git+https://github.com/laramies/theHarvester.git \
+    && ln -sf /opt/theharvester-venv/bin/theHarvester /usr/local/bin/theHarvester \
+    && rm -rf /var/lib/apt/lists/* /tmp/*
 
 # ── Docker CLI + buildx (for Lambda auto-deploy via mounted socket) ───────────
 RUN set -eux; \
@@ -122,7 +145,36 @@ RUN set -eux; \
       "https://github.com/projectdiscovery/alterx/releases/download/${ALTERX_VER}/alterx_${ALTERX_VER#v}_linux_${PD_ARCH}.zip"; \
     unzip -o /tmp/alterx.zip alterx -d /usr/local/bin/; \
     chmod +x /usr/local/bin/alterx; \
-    rm /tmp/alterx.zip
+    rm /tmp/alterx.zip; \
+    \
+    # ── trufflehog ────────────────────────────────────────────────────────── \
+    TH_VER=$(curl -s https://api.github.com/repos/trufflesecurity/trufflehog/releases/latest \
+             | grep '"tag_name"' | head -1 | cut -d'"' -f4); \
+    echo "Installing trufflehog ${TH_VER}"; \
+    wget -qO /tmp/trufflehog.tar.gz \
+      "https://github.com/trufflesecurity/trufflehog/releases/download/${TH_VER}/trufflehog_${TH_VER#v}_linux_${PD_ARCH}.tar.gz"; \
+    tar -xzf /tmp/trufflehog.tar.gz -C /tmp/; \
+    find /tmp -name "trufflehog" -type f -exec mv {} /usr/local/bin/trufflehog \; ; \
+    chmod +x /usr/local/bin/trufflehog; \
+    rm -rf /tmp/trufflehog.tar.gz /tmp/trufflehog*
+
+# ── gotator (subdomain permutation) ─────────────────────────────────────────
+RUN ARCH=$(uname -m); PD_ARCH=$([ "$ARCH" = "aarch64" ] && echo "arm64" || echo "amd64"); \
+    GO_VER="1.22.4"; \
+    wget -qO /tmp/go.tgz "https://go.dev/dl/go${GO_VER}.linux-${PD_ARCH}.tar.gz"; \
+    tar -C /usr/local -xzf /tmp/go.tgz; \
+    rm /tmp/go.tgz; \
+    export PATH="/usr/local/go/bin:$PATH"; \
+    go install github.com/Josue87/gotator@latest; \
+    cp /root/go/bin/gotator /usr/local/bin/gotator; \
+    chmod +x /usr/local/bin/gotator; \
+    rm -rf /root/go /usr/local/go; \
+    gotator --help 2>&1 | head -3 || true
+
+# ── regulator (Python ML-based DNS permutation) ───────────────────────────────
+RUN apt-get update && apt-get install -y gcc g++ python3-dev && \
+    git clone --depth 1 https://github.com/cramppet/regulator /opt/regulator && \
+    pip install --no-cache-dir dank datrie dnspython tldextract editdistance
 
 # ── massdns (puredns backend) ────────────────────────────────────────────────
 RUN apt-get install -y gcc make 2>/dev/null || yum install -y gcc make 2>/dev/null || true

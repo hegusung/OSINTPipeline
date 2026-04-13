@@ -8,9 +8,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sys
 from typing import Any
+
+# Configure logging so Python log output appears in CloudWatch
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s\t%(name)s\t%(message)s",
+    stream=sys.stdout,
+    force=True,
+)
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:

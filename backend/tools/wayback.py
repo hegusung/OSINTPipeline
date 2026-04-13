@@ -25,11 +25,11 @@ _INTERESTING_KEYWORDS = {
 class WaybackTool(BaseTool):
     name: str = "wayback"
     description: str = "Historical URLs from Wayback Machine / Web Archive"
-    category: ToolCategory = ToolCategory.PASSIVE_RECON
+    category: ToolCategory = ToolCategory.SOCIAL
     requires_ai_filter: bool = False
     input_types: list[DataType] = [DataType.DOMAIN]
     output_types: list[DataType] = [DataType.DOMAIN]
-    phase: int = 0
+    phase: int = 1
     display_columns: list[str] = ['url', 'path', 'interesting']
 
     async def run(

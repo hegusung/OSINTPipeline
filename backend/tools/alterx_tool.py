@@ -26,6 +26,9 @@ RESOLVERS   = Path("/opt/resolvers/resolvers.txt")
 ALTERX_TIMEOUT_S  = 120
 PUREDNS_TIMEOUT_S = 300   # puredns can be slow on large lists
 
+CONFIG_DIR = Path(__file__).parent.parent / "config"
+ALTERX_CUSTOM_PATTERNS = CONFIG_DIR / "alterx-patterns.yaml"
+
 
 class AlterxTool(BaseTool):
     name: str = "alterx"
@@ -38,7 +41,7 @@ class AlterxTool(BaseTool):
     dependencies: list[str] = ["subfinder", "crtsh", "amass"]
     input_types: list[DataType]  = [DataType.DOMAIN]
     output_types: list[DataType] = [DataType.DOMAIN]
-    phase: int = 1
+    phase: int = 2
     display_columns: list[str] = ['host']
     # generate_invocations() handles chunking (20 domains per Lambda → ~11k permutations)
     lambda_strategy: str = "single"
@@ -71,6 +74,17 @@ class AlterxTool(BaseTool):
             )
         except asyncio.TimeoutError:
             pass
+
+        if ALTERX_CUSTOM_PATTERNS.exists():
+            cmd = [ALTERX_BIN, "-list", input_file, "-silent", "-enrich", "-p", str(ALTERX_CUSTOM_PATTERNS)]
+            try:
+                await asyncio.wait_for(
+                    self._stream_subprocess(cmd, handle_line),
+                    timeout=ALTERX_TIMEOUT_S,
+                )
+            except asyncio.TimeoutError:
+                pass
+
         return permutations
 
     async def _run_puredns(self, domains: list[str]) -> set[str]:

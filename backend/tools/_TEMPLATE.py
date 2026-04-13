@@ -26,6 +26,7 @@ from tools.base import (
     StreamCallback,
     ToolCategory,
     ToolResult,
+    make_result,
 )
 
 
@@ -41,21 +42,27 @@ class MyTool(BaseTool):
 
     category: ToolCategory = ToolCategory.PASSIVE_RECON
     """
-    Available categories (defined in tools/base.py → ToolCategory):
-      PASSIVE_RECON    — no direct contact with the target (APIs, OSINT)
-      ACTIVE_RECON     — direct contact (DNS, HTTP probing, port scan)
-      SOCIAL           — social engineering, LinkedIn, people search
-      VULNERABILITY    — CVE/vuln scanning (nuclei, etc.)
+    Available categories are auto-built from `backend/pipeline_config.py → TOOL_CATEGORIES`.
+    Current defaults include:
+      PASSIVE_RECON    — external surface discovery / passive enrichment
+      ACTIVE_RECON     — active DNS, HTTP and infrastructure validation
+      SOCIAL           — public intel, leaks, people, GitHub, search traces
+      VULNERABILITY    — vulnerability scanning
     """
 
     phase: int = 0
     """
-    Execution phase — controls ordering in the pipeline:
-      0  Discovery   : subfinder, crtsh, amass, whois, shodan…
-      1  Permutation : alterx (mutates discovered subdomains)
-      2  DNS         : dnsx (resolves all domains → IPs)
-      3  Probing     : httpx, nmap (active scanning)
-      4  Vuln scan   : nuclei
+    Execution phase — controls ordering in the pipeline.
+    Phase labels/descriptions live in `backend/pipeline_config.py → PHASES`.
+
+    Current defaults are:
+      0  Exposure / Public Intel
+      1  Surface Discovery
+      2  DNS Permutation
+      3  DNS Validation
+      4  Infra Enrichment
+      5  Service Probing
+      6  Vulnerability Scan
 
     All tools in phase N run in parallel.
     Phase N+1 starts only after ALL tools in phase N are done.
@@ -122,8 +129,7 @@ class MyTool(BaseTool):
     api_keys: list = []
     """
     API keys required by this tool.
-    Declaring them here makes them appear automatically in the Settings page UI
-    under "🔑 Tool API Keys" — no JS or database changes needed.
+    Declaring them here makes them appear automatically in the Settings page UI.
 
     Each entry must have:
       - key      : the environment variable / settings key name (e.g. "MY_API_KEY")
@@ -139,7 +145,10 @@ class MyTool(BaseTool):
           }
       ]
 
+    Important: the key must also be persisted in backend/database.py → SETTINGS_KEYS.
+
     Read the key at runtime in run():
+      from settings_cache import settings_cache
       api_key = await settings_cache.get("MY_SERVICE_API_KEY")
       if not api_key:
           return ToolResult(tool=self.name, error="MY_SERVICE_API_KEY not configured")
@@ -208,7 +217,8 @@ class MyTool(BaseTool):
             context  : dict of tool_name → list[item] for all previously completed tools.
                        Also contains:
                          "_input"          → [{"_type": "domain", "value": target, ...}]
-                         "_tool_options"   → per-tool options dict
+                         "_tool_options"   → dict of all tool options for the scan
+                                              (read yours with `.get(self.name, {})`)
                          "_invocation_payload" → set when called via generate_invocations()
             on_result: async callback — call it for each item you discover so the UI
                        updates in real time. Optional but strongly recommended.
@@ -227,13 +237,15 @@ class MyTool(BaseTool):
               "value"  : the primary string value (used for deduplication and display)
               + any extra keys you want displayed (must match display_columns above)
 
+            Prefer using `make_result()` for consistent payloads.
+
             Example item:
-              {
-                  "_type":  "domain",
-                  "value":  "dev.example.com",
-                  "host":   "dev.example.com",
-                  "source": self.name,
-              }
+              make_result(
+                  "domain",
+                  "dev.example.com",
+                  source=self.name,
+                  host="dev.example.com",
+              )
         """
         items: list[dict[str, Any]] = []
         start = time.monotonic()
@@ -242,12 +254,17 @@ class MyTool(BaseTool):
         # If invoked via generate_invocations (Lambda batch), read from payload.
         # Otherwise read from full context (local / disabled mode).
         payload = context.get("_invocation_payload")
+        tool_options = context.get("_tool_options", {}).get(self.name, {})
+
         if payload and "items" in payload:
             inputs = payload["items"]
         else:
             inputs = self.iter_inputs(context) or [
-                {"_type": "domain", "value": target, "domain": target}
+                make_result("domain", target, source="input", domain=target)
             ]
+
+        # Example: read a per-tool option
+        profile = tool_options.get("profile", "standard")
 
         # ── Example: run an external binary for each input ────────────────────
         for item in inputs:
@@ -265,12 +282,13 @@ class MyTool(BaseTool):
                 if not line:
                     continue
 
-                result = {
-                    "_type":  "domain",
-                    "value":  line,
-                    "host":   line,
-                    "source": self.name,
-                }
+                result = make_result(
+                    "domain",
+                    line,
+                    source=self.name,
+                    host=line,
+                    profile=profile,
+                )
                 items.append(result)
 
                 if on_result:

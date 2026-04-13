@@ -324,6 +324,16 @@ input[type="text"]:focus { border-color: var(--accent); }
   max-width: 160px;
 }
 .tool-option-select:focus { border-color: var(--accent); outline: none; }
+.tool-option-bool {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.tool-option-bool-input {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
 
 /* Category badges in result panel */
 .cat-badge {
@@ -884,6 +894,20 @@ tbody tr.filtered-row { opacity: .35; }
   color: var(--danger);
 }
 
+.dag-node-warn {
+  border: 2px solid var(--warn);
+  box-shadow: 0 0 10px rgba(255,180,0,.25);
+  background: rgba(255,180,0,.04);
+}
+.dag-node-warn .dag-tool-name { color: var(--warn); }
+
+.inv-partial-error {
+  font-size: 10px;
+  color: var(--warn);
+  cursor: help;
+  margin-left: 6px;
+}
+
 .dag-tool-name {
   font-family: var(--mono);
   font-size: 12px;
@@ -1101,6 +1125,18 @@ tbody tr.filtered-row { opacity: .35; }
   color: #a855f7;
   background: rgba(168, 85, 247, 0.1);
   border-color: rgba(168, 85, 247, 0.3);
+}
+
+.tp-badge-lambda {
+  color: #d8b4fe;
+  background: rgba(168, 85, 247, 0.14);
+  border-color: rgba(168, 85, 247, 0.38);
+}
+
+.tp-badge-local {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.35);
 }
 
 .tp-tool-desc {
@@ -1559,6 +1595,22 @@ tbody tr.filtered-row { opacity: .35; }
 }
 
 /* Tool input description in scan view */
+.tool-option-summary {
+  display: inline-flex;
+  align-items: center;
+  max-width: 360px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 207, 255, 0.28);
+  background: rgba(0, 207, 255, 0.08);
+  color: var(--accent2);
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .tool-input-desc {
   font-size: 0.75rem;
   color: var(--accent);
@@ -2279,6 +2331,16 @@ header {
   color: var(--text-dim);
   font-family: var(--mono);
 }
+.mv-scan-options {
+  width: 100%;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .mv-scan-status {
   font-family: var(--mono);
   font-size: 11px;
@@ -2326,8 +2388,15 @@ header {
   border-radius: 3px;
 }
 
-.mv-dash-table {
+.mv-table-wrap {
+  overflow-x: auto;
+  overflow-y: hidden;
   width: 100%;
+}
+
+.mv-dash-table {
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: 12px;
 }
@@ -2432,7 +2501,8 @@ header {
   border-radius: 3px;
 }
 .mv-knowledge-table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: 12px;
 }
@@ -2761,4 +2831,80 @@ header {
   color: var(--text-muted);
   transition: transform .15s;
   flex-shrink: 0;
+}
+
+/* ── Tab toolbar (export buttons) ───────────────────────────────────────── */
+.tab-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px 0;
+}
+
+.btn-export-csv {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 4px 12px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: border-color .15s, color .15s;
+}
+.btn-export-csv:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.btn-csv-inline {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color .15s, color .15s;
+}
+.btn-csv-inline:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dns-detail code {
+  color: var(--accent2);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+/* ── Clickable URLs in dashboard/knowledge tables ───────────────────────── */
+.cell-link {
+  color: var(--accent2);
+  text-decoration: none;
+  word-break: break-all;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.cell-link:hover {
+  text-decoration: underline;
+  color: var(--accent);
+}
+
+.download-btn {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  background: rgba(14, 165, 233, 0.12);
+  color: #bae6fd;
+  text-decoration: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.download-btn:hover {
+  background: rgba(14, 165, 233, 0.2);
+  color: #e0f2fe;
 }

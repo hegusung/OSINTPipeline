@@ -21,7 +21,7 @@ class HttpxTool(BaseTool):
     dependencies: list[str] = ["subfinder", "amass", "crtsh", "dnsx"]
     input_types: list[DataType] = [DataType.DNS_A, DataType.DNS_AAAA, DataType.DNS_CNAME, DataType.URL]
     output_types: list[DataType] = [DataType.HTTP_DATA]
-    phase: int = 3
+    phase: int = 5
     display_columns: list[str] = ['url', 'status_code', 'title', 'technologies', 'webserver']
     wait_for: list[str] = ['subfinder', 'amass', 'crtsh', 'dnsx']
 

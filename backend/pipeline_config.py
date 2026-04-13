@@ -56,19 +56,22 @@ SCAN_INPUT_TYPES: dict[str, dict[str, str]] = {
         "label":       "Domain",
         "placeholder": "example.com",
     },
+    "company": {
+        "label":       "Company",
+        "placeholder": "Acme Corp",
+    },
     "ip": {
         "label":       "IP",
         "placeholder": "192.168.1.1",
     },
-    "url": {
-        "label":       "URL",
-        "placeholder": "https://example.com/path",
+    "person": {
+        "label":       "Person",
+        "placeholder": "John Doe",
     },
-    # Add your own below ↓
-    # "email": {
-    #     "label":       "Email",
-    #     "placeholder": "user@example.com",
-    # },
+    "email": {
+        "label":       "Email",
+        "placeholder": "user@example.com",
+    },
 }
 
 
@@ -93,16 +96,19 @@ DATA_TYPES: dict[str, str] = {
     # People / identity
     "email":       "Email address",
     "person":      "Person name + metadata",
+    "company":     "Company or organisation name",
     "credential":  "Generated or leaked credential",
     # Findings
     "secret":      "Exposed API key / token / secret",
     "vuln":        "Vulnerability finding",
     "leak":        "Data leak / exposed service",
+    "exposure":    "Publicly exposed asset or information (Google dorks, public buckets, etc.)",
     # Enrichment
     "http_data":   "HTTP probe result (httpx)",
     "whois":       "WHOIS registration data",
     # Add your own below ↓
-    # "asn":       "Autonomous System Number",
+    "asn":       "Autonomous System Number",
+    "artifact":  "Downloadable generated file",
     # "certificate": "TLS/SSL certificate",
     # "bucket":    "Cloud storage bucket",
 }
@@ -114,16 +120,16 @@ DATA_TYPES: dict[str, str] = {
 
 TOOL_CATEGORIES: dict[str, dict[str, str]] = {
     "passive_recon": {
-        "label":       "🔍 Passive Recon",
-        "description": "No direct contact with the target (crt.sh, Shodan, WHOIS, Wayback…)",
+        "label":       "🛰️ External Surface Discovery",
+        "description": "Passive infrastructure discovery and asset enrichment (crt.sh, Shodan, WHOIS, Umbrella…)",
     },
     "active_recon": {
-        "label":       "⚡ Active Recon",
-        "description": "Direct contact with the target (subfinder, dnsx, httpx, nmap…)",
+        "label":       "🌐 External Infrastructure Recon",
+        "description": "Active enumeration and validation of the external attack surface (subfinder, dnsx, httpx, nmap…)",
     },
     "social": {
-        "label":       "👤 Social / People",
-        "description": "OSINT on individuals and organisations (theHarvester, LinkedIn, GitHub…)",
+        "label":       "🕵️ Exposure / Public Intel",
+        "description": "Leaks, public exposures, people, GitHub, search engine traces and archived content.",
     },
     "vulnerability": {
         "label":       "🔴 Vulnerability",
@@ -144,24 +150,32 @@ TOOL_CATEGORIES: dict[str, dict[str, str]] = {
 
 PHASES: dict[int, dict[str, str]] = {
     0: {
-        "label":       "🔍 Phase 0 — Discovery",
-        "description": "Passive + active discovery: subdomains, certificates, WHOIS, OSINT APIs",
+        "label":       "🕵️ Phase 0 — Exposure / Public Intel",
+        "description": "Leaks, public traces, archived content, people, emails, GitHub and search engine intelligence.",
     },
     1: {
-        "label":       "🔀 Phase 1 — Permutation",
-        "description": "Subdomain permutation and mutation (alterx)",
+        "label":       "🛰️ Phase 1 — Surface Discovery",
+        "description": "Base surface discovery: passive DNS, certificates, seed subdomains and archived URLs.",
     },
     2: {
-        "label":       "🌐 Phase 2 — DNS Resolution",
-        "description": "Resolve all discovered domains to IPs and DNS records (dnsx)",
+        "label":       "🔀 Phase 2 — DNS Permutation",
+        "description": "Generate candidate subdomains from known discoveries (alterx, gotator, regulator).",
     },
     3: {
-        "label":       "📡 Phase 3 — Probing",
-        "description": "HTTP probing and port scanning (httpx, nmap)",
+        "label":       "🌐 Phase 3 — DNS Validation",
+        "description": "Resolve and validate discovered domains against DNS (dnsx).",
     },
     4: {
-        "label":       "🔴 Phase 4 — Vulnerability Scan",
-        "description": "Vulnerability detection on live services (nuclei)",
+        "label":       "📚 Phase 4 — Infra Enrichment",
+        "description": "WHOIS and port/service groundwork after DNS validation (whois, nmap).",
+    },
+    5: {
+        "label":       "📡 Phase 5 — Service Probing",
+        "description": "Probe live HTTP/S services and enrich the web surface (httpx).",
+    },
+    6: {
+        "label":       "🔴 Phase 6 — Vulnerability Scan",
+        "description": "Run vulnerability detection on live web services (nuclei).",
     },
     # Add phases as needed ↓
     # 5: {
@@ -179,3 +193,85 @@ PHASE_LABEL_DEFAULT = "Phase {n}"
 # Lazy loading: results per page when expanding a tool section in the UI.
 # Per-tool batch sizes (e.g. dnsx lambda_batch_size) are set in each tool file.
 RESULTS_PAGE_SIZE: int = 200
+
+
+# ── Dashboard / Knowledge column config ──────────────────────────────────────
+# For each data type, define which fields to display as extra columns in the
+# Dashboard and Knowledge views, alongside the primary "value" column.
+#
+# Each entry: "type_id": [{"label": "Column header", "field": "key in item.data"}]
+# "field" supports dot-notation for nested keys: "a.0" would access data["a"][0]
+# For list fields, all values are joined with ", "
+#
+# To add a column: add an entry here and restart the container.
+# Types not listed here show only the primary value column.
+
+DATA_TYPE_COLUMNS: dict[str, list[dict]] = {
+    "dns_A":    [{"label": "IPv4",   "field": "ip"}],
+    "dns_AAAA": [{"label": "IPv6",   "field": "ip"}],
+    "dns_CNAME":[{"label": "Target", "field": "cname"}],
+    "dns_MX":   [{"label": "MX",     "field": "mx"}],
+    "dns_NS":   [{"label": "NS",     "field": "ns"}],
+    "dns_TXT":  [{"label": "TXT",    "field": "txt"}],
+    "http_data":[
+        {"label": "Status", "field": "status_code"},
+        {"label": "Title",  "field": "title"},
+        {"label": "Tech",   "field": "tech"},
+    ],
+    "port":     [
+        {"label": "Port",    "field": "port"},
+        {"label": "Service", "field": "service"},
+    ],
+    "vuln":     [
+        {"label": "Severity",    "field": "severity"},
+        {"label": "Template",    "field": "template_id"},
+    ],
+    "exposure": [
+        {"label": "URL",     "field": "url"},
+        {"label": "Dork",    "field": "dork"},
+        {"label": "Snippet", "field": "snippet"},
+    ],
+    "leak":     [
+        {"label": "Host",      "field": "host"},
+        {"label": "IP",        "field": "ip"},
+        {"label": "Port",      "field": "port"},
+        {"label": "Service",   "field": "service"},
+        {"label": "Source",    "field": "event_source"},
+        {"label": "Type",      "field": "leak_type"},
+        {"label": "Severity",  "field": "severity"},
+        {"label": "ASN",       "field": "asn"},
+        {"label": "Network",   "field": "network"},
+        {"label": "Summary",   "field": "summary"},
+    ],
+    "whois":    [
+        {"label": "Org",        "field": "org"},
+        {"label": "ASN",        "field": "asn"},
+        {"label": "ASN Name",   "field": "asn_name"},
+        {"label": "NetName",    "field": "netname"},
+        {"label": "Prefixes",   "field": "prefixes"},
+        {"label": "Created",    "field": "creation_date"},
+        {"label": "Emails",     "field": "emails"},
+    ],
+    "person":   [
+        {"label": "Nom",        "field": "last_name"},
+        {"label": "Prénom",     "field": "first_name"},
+        {"label": "Rôle",       "field": "role"},
+        {"label": "Email",      "field": "email"},
+        {"label": "Source",     "field": "source"},
+        {"label": "Confiance",  "field": "confidence"},
+        {"label": "Nom complet", "field": "name"},
+        {"label": "LinkedIn",   "field": "linkedin_url"},
+    ],
+    "domain":   [
+        {"label": "Validated For", "field": "validated_for"},
+        {"label": "Record Sources", "field": "record_sources"},
+        {"label": "Points", "field": "points"},
+    ],
+    "artifact": [
+        {"label": "Filename", "field": "filename"},
+        {"label": "Kind", "field": "report_kind"},
+        {"label": "Format", "field": "mime_type"},
+        {"label": "Download", "field": "download_url"},
+    ],
+    # Add your own below ↓
+}

@@ -21,6 +21,7 @@ let toolCatalogue      = [];       // from GET /tools — list of category objec
 let missionsList       = [];       // from GET /missions
 let activeMissionId    = null;     // current mission in mission-view
 let activeMission      = null;     // full mission object
+let activeScanToolOptions = {};    // selected per-tool options for current scan
 
 // { toolName: category_id }
 const toolCategoryMap = {};
@@ -63,6 +64,44 @@ function timeAgo(isoStr) {
   return new Date(isoStr).toLocaleDateString();
 }
 
+function formatToolOptionsSummary(toolOptions) {
+  const parts = [];
+  Object.entries(toolOptions || {}).forEach(([toolName, opts]) => {
+    const rendered = formatToolOptionList(toolName, opts);
+    if (!rendered.length) return;
+    parts.push(`${toolName}: ${rendered.join(', ')}`);
+  });
+  return parts.join(' • ');
+}
+
+function getToolDefinition(toolName) {
+  return toolCatalogue.flatMap(c => c.tools).find(t => t.name === toolName) || null;
+}
+
+function formatToolOption(toolName, key, value) {
+  const toolDef = getToolDefinition(toolName);
+  const optionDef = (toolDef?.options || []).find(opt => opt.key === key);
+  const label = optionDef?.label || key;
+
+  if (optionDef?.type === 'boolean') {
+    return `${label}: ${value ? 'Oui' : 'Non'}`;
+  }
+
+  const choice = (optionDef?.choices || []).find(c => String(c.value) === String(value));
+  const renderedValue = choice?.label || String(value);
+  return `${label}: ${renderedValue}`;
+}
+
+function formatToolOptionList(toolName, toolOptions) {
+  return Object.entries(toolOptions || {}).map(([key, value]) => formatToolOption(toolName, key, value));
+}
+
+function renderToolOptionBadge(toolName, toolOptions) {
+  const rendered = formatToolOptionList(toolName, toolOptions);
+  if (!rendered.length) return '';
+  return `<span class="tool-option-summary" title="${escHtml(rendered.join(' • '))}">⚙ ${escHtml(rendered.join(' • '))}</span>`;
+}
+
 function escHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -73,6 +112,37 @@ function escHtml(str) {
 function sevBadge(sev) {
   const cls = `sev-${(sev||'info').toLowerCase()}`;
   return `<span class="sev ${cls}">${escHtml(sev||'info')}</span>`;
+}
+
+// Render a cell value — wraps URLs in a clickable link
+function renderCellValue(value, fieldName) {
+  if (!value) return '—';
+  const isHttpUrl = /^https?:\/\//i.test(value);
+  const isRootRelativeUrl = /^\//.test(value);
+  const isUrlField = fieldName && (fieldName.toLowerCase().includes('url') || fieldName.toLowerCase() === 'link');
+  if (fieldName === 'download_url' && (isHttpUrl || isRootRelativeUrl)) {
+    const href = isRootRelativeUrl ? `${API_BASE}${value}` : value;
+    return `<a href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" class="download-btn">⬇ Download</a>`;
+  }
+  if ((isHttpUrl || isRootRelativeUrl) && (isHttpUrl || isRootRelativeUrl || isUrlField)) {
+    const href = isRootRelativeUrl ? `${API_BASE}${value}` : value;
+    return `<a href="${escHtml(href)}" target="_blank" rel="noopener noreferrer" class="cell-link">${escHtml(value)}</a>`;
+  }
+  return escHtml(value);
+}
+
+// Extract extra column values from item.data using DATA_TYPE_COLUMNS config
+function getTypeColumns(item) {
+  const dt   = item.data_type || '';
+  const data = item.data || {};
+  const cols = DATA_TYPE_COLUMNS[dt] || [];
+  return cols.map(col => {
+    const raw = data[col.field];
+    let val = '';
+    if (Array.isArray(raw))       val = raw.join(', ');
+    else if (raw !== undefined && raw !== null) val = String(raw);
+    return { label: col.label, field: col.field, value: val };
+  });
 }
 
 function getCatLabel(categoryId) {
@@ -102,6 +172,7 @@ function setStatus(icon, text, target='') {
 
 let PHASE_LABELS = {};
 let PAGE_SIZE = 200;
+let DATA_TYPE_COLUMNS = {};  // from GET /tools — extra columns per data type
 
 // Dynamic API keys group — built from tool api_keys declarations via GET /tools
 let SETTINGS_API_KEYS_GROUP = null;
@@ -185,6 +256,7 @@ async function loadToolCatalogue() {
     );
 
     if (data.page_size) PAGE_SIZE = data.page_size;
+    if (data.data_type_columns) DATA_TYPE_COLUMNS = data.data_type_columns;
 
     SETTINGS_API_KEYS_GROUP = buildSettingsApiKeysGroup();
     SETTINGS_META = getSettingsMeta();
@@ -260,11 +332,21 @@ function renderToolSelector(containerId) {
             </select>
           </div>`;
         }
+        if (opt.type === 'boolean') {
+          return `<div class="tool-option">
+            <label class="tool-option-bool">
+              <input type="checkbox" class="tool-option-bool-input" data-tool="${escHtml(tool.name)}" data-key="${escHtml(opt.key)}"
+                ${opt.default ? 'checked' : ''}
+                onclick="event.stopPropagation()" onchange="event.stopPropagation()" />
+              <span class="tool-option-label">${escHtml(opt.label)}</span>
+            </label>
+          </div>`;
+        }
         return '';
       }).join('');
 
       label.innerHTML = `
-        <input type="checkbox" value="${escHtml(tool.name)}" checked />
+        <input type="checkbox" value="${escHtml(tool.name)}" />
         <span class="checkmark">✓</span>
         <div>
           <div class="tool-name">${escHtml(tool.name)}<span class="tool-cat-hint cat-${escHtml(tool._catId)}">${escHtml(getCatLabel(tool._catId))}</span></div>
@@ -381,8 +463,9 @@ function addNewMissionInputRow(type = 'domain', value = '') {
   row.innerHTML = `
     <select class="nm-input-type modal-select">
       <option value="domain" ${type === 'domain' ? 'selected' : ''}>Domain</option>
+      <option value="company" ${type === 'company' ? 'selected' : ''}>Company</option>
       <option value="ip" ${type === 'ip' ? 'selected' : ''}>IP</option>
-      <option value="url" ${type === 'url' ? 'selected' : ''}>URL</option>
+      <option value="person" ${type === 'person' ? 'selected' : ''}>Person</option>
       <option value="email" ${type === 'email' ? 'selected' : ''}>Email</option>
     </select>
     <input type="text" class="nm-input-value" placeholder="value" value="${escHtml(value)}" autocomplete="off" spellcheck="false" />
@@ -648,8 +731,15 @@ async function loadMissionDashboardTab(missionId) {
         const inputBadge = isInput ? '<span class="input-badge">seed</span>' : '';
         const fpBtnTitle = isFp ? 'Un-mark false positive' : 'Mark as false positive';
         const fpBtn = !isInput ? `<button class="btn-fp" title="${fpBtnTitle}" data-result-id="${item.id}" data-is-fp="${isFp ? '1' : '0'}">${isFp ? '↩' : '🚫'}</button>` : '';
+        const extraCols = getTypeColumns(item);
+        const extraCells = extraCols.length
+          ? extraCols.map(c => `<td class="dns-detail">${renderCellValue(c.value, c.field)}</td>`).join('')
+          : '<td>—</td>';
+        const primaryVal = item.value || '—';
+        const primaryCell = `${renderCellValue(primaryVal, item.data_type)}${fpBadge}${inputBadge}`;
         return `<tr class="dash-result-row${fpClass}" data-result-id="${item.id}" data-is-fp="${isFp ? '1' : '0'}">
-          <td><code>${escHtml(item.value || '—')}</code>${fpBadge}${inputBadge}</td>
+          <td>${primaryCell}</td>
+          ${extraCells}
           <td>${escHtml(item.discovered_by || '—')}</td>
           <td>${escHtml((item.first_seen || '').split('T')[0])}</td>
           <td>${fpBtn}</td>
@@ -660,25 +750,59 @@ async function loadMissionDashboardTab(missionId) {
           <span class="collapse-arrow">▾</span>
           <span class="mv-dash-type">${escHtml(dt)}</span>
           <span class="mv-dash-count">${typeItems.length}</span>
+          <button class="btn-csv-inline" data-tab="dashboard" data-type="${escHtml(dt)}" title="Export ${escHtml(dt)} as CSV">⬇ CSV</button>
         </div>
         <div class="collapsible-body" id="dash-${escHtml(dt)}">
-          <table class="mv-dash-table">
-            <thead><tr><th>Value</th><th>Discovered by</th><th>First seen</th><th></th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
+          <div class="mv-table-wrap">
+            <table class="mv-dash-table">
+              <thead><tr>
+                <th>Value</th>
+                ${(DATA_TYPE_COLUMNS[dt] || []).map(c => `<th>${escHtml(c.label)}</th>`).join('')}
+                ${!(DATA_TYPE_COLUMNS[dt]||[]).length ? '<th>—</th>' : ''}
+                <th>Discovered by</th><th>First seen</th><th></th>
+              </tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
         </div>
       </div>`;
     }).join('');
 
-    // Collapsible headers
+    // Store grouped data for CSV export by type
+    body._csvData = grouped;
+
+    // Collapsible headers + CSV buttons
     body.querySelectorAll('.collapsible-header').forEach(hdr => {
-      hdr.addEventListener('click', () => {
+      hdr.addEventListener('click', (e) => {
+        if (e.target.classList.contains('btn-csv-inline')) return; // don't collapse on CSV click
         const target = document.getElementById(hdr.dataset.target);
         const arrow  = hdr.querySelector('.collapse-arrow');
         if (!target) return;
         const collapsed = target.style.display === 'none';
         target.style.display = collapsed ? '' : 'none';
         if (arrow) arrow.textContent = collapsed ? '▾' : '▸';
+      });
+    });
+
+    body.querySelectorAll('.btn-csv-inline').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const dt   = btn.dataset.type;
+        const tab  = btn.dataset.tab;
+        const data = body._csvData?.[dt] || [];
+        const typeCols = DATA_TYPE_COLUMNS[dt] || [];
+        const rows = data.map(i => {
+          const row = { value: i.value || '' };
+          typeCols.forEach(col => {
+            const raw = (i.data || {})[col.field];
+            row[col.label] = Array.isArray(raw) ? raw.join(', ') : (raw ?? '');
+          });
+          row.discovered_by = i.discovered_by || (i._is_input ? 'seed' : '');
+          row.first_seen    = (i.first_seen || '').split('T')[0];
+          if (tab === 'dashboard') row.false_positive = i.is_false_positive ? 'yes' : 'no';
+          return row;
+        });
+        exportCsv(rows, `${tab}-${dt}-${(activeMissionId||'').slice(0,8)}.csv`);
       });
     });
 
@@ -736,31 +860,48 @@ async function loadMissionKnowledgeTab(missionId) {
     const types = Object.keys(grouped).sort();
     body.innerHTML = types.map(dt => {
       const typeItems = grouped[dt];
-      const rows = typeItems.map(item => `
-        <tr>
-          <td><code>${escHtml(item.value || '—')}</code></td>
+      const rows = typeItems.map(item => {
+        const extraCols = getTypeColumns(item);
+        const extraCells = extraCols.length
+          ? extraCols.map(c => `<td class="dns-detail">${renderCellValue(c.value, c.field)}</td>`).join('')
+          : '<td>—</td>';
+        return `<tr>
+          <td>${renderCellValue(item.value || '—', item.data_type)}</td>
+          ${extraCells}
           <td>${escHtml(item.discovered_by || '—')}</td>
           <td>${escHtml((item.first_seen || '').split('T')[0])}</td>
-        </tr>
-      `).join('');
+        </tr>`;
+      }).join('');
       return `<div class="mv-knowledge-section">
         <div class="mv-knowledge-type-header collapsible-header" data-target="know-${dt}">
           <span class="collapse-arrow">▾</span>
           <span class="mv-knowledge-type">${escHtml(dt)}</span>
           <span class="mv-knowledge-count">${typeItems.length}</span>
+          <button class="btn-csv-inline" data-tab="knowledge" data-type="${escHtml(dt)}" title="Export ${escHtml(dt)} as CSV">⬇ CSV</button>
         </div>
         <div class="collapsible-body" id="know-${escHtml(dt)}">
-          <table class="mv-knowledge-table">
-            <thead><tr><th>Value</th><th>Discovered by</th><th>First seen</th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
+          <div class="mv-table-wrap">
+            <table class="mv-knowledge-table">
+              <thead><tr>
+                <th>Value</th>
+                ${(DATA_TYPE_COLUMNS[dt] || []).map(c => `<th>${escHtml(c.label)}</th>`).join('')}
+                ${!(DATA_TYPE_COLUMNS[dt]||[]).length ? '<th>—</th>' : ''}
+                <th>Discovered by</th><th>First seen</th>
+              </tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
         </div>
       </div>`;
     }).join('');
 
-    // Collapsible headers
+    // Store grouped data for CSV export by type
+    body._csvData = grouped;
+
+    // Collapsible headers + CSV buttons
     body.querySelectorAll('.collapsible-header').forEach(hdr => {
-      hdr.addEventListener('click', () => {
+      hdr.addEventListener('click', (e) => {
+        if (e.target.classList.contains('btn-csv-inline')) return;
         const target = document.getElementById(hdr.dataset.target);
         const arrow  = hdr.querySelector('.collapse-arrow');
         if (!target) return;
@@ -769,10 +910,87 @@ async function loadMissionKnowledgeTab(missionId) {
         if (arrow) arrow.textContent = collapsed ? '▾' : '▸';
       });
     });
+
+    body.querySelectorAll('.btn-csv-inline').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const dt   = btn.dataset.type;
+        const data = body._csvData?.[dt] || [];
+        const typeCols = DATA_TYPE_COLUMNS[dt] || [];
+        const rows = data.map(i => {
+          const row = { value: i.value || '' };
+          typeCols.forEach(col => {
+            const raw = (i.data || {})[col.field];
+            row[col.label] = Array.isArray(raw) ? raw.join(', ') : (raw ?? '');
+          });
+          row.discovered_by = i.discovered_by || (i._is_input ? 'seed' : '');
+          row.first_seen    = (i.first_seen || '').split('T')[0];
+          return row;
+        });
+        exportCsv(rows, `knowledge-${dt}-${(activeMissionId||'').slice(0,8)}.csv`);
+      });
+    });
   } catch (e) {
     body.innerHTML = `<div class="empty-state">Error: ${escHtml(e.message)}</div>`;
   }
 }
+
+// ── CSV export ────────────────────────────────────────────────────────────────
+
+function exportCsv(rows, filename) {
+  if (!rows.length) return;
+  const cols = Object.keys(rows[0]);
+  const escape = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [cols.map(escape).join(',')];
+  rows.forEach(row => lines.push(cols.map(c => escape(row[c])).join(',')));
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+document.getElementById('btn-export-dashboard')?.addEventListener('click', async () => {
+  if (!activeMissionId) return;
+  const [inputItems, knowledgeItems] = await Promise.all([
+    getMissionInputsAsItems(activeMissionId),
+    fetch(`${API_BASE}/missions/${activeMissionId}/knowledge`).then(r => r.json()),
+  ]);
+  const seenKeys = new Set(inputItems.map(i => `${i.data_type}:${i.value}`));
+  const items = [
+    ...inputItems,
+    ...knowledgeItems.filter(i => !seenKeys.has(`${i.data_type}:${i.value}`)),
+  ];
+  const rows = items.map(i => ({
+    type:          i.data_type || '',
+    value:         i.value || '',
+    discovered_by: i.discovered_by || (i._is_input ? 'seed' : ''),
+    first_seen:    (i.first_seen || '').split('T')[0],
+    false_positive: i.is_false_positive ? 'yes' : 'no',
+  }));
+  exportCsv(rows, `dashboard-${activeMissionId.slice(0,8)}.csv`);
+});
+
+document.getElementById('btn-export-knowledge')?.addEventListener('click', async () => {
+  if (!activeMissionId) return;
+  const [inputItems, knowledgeItems] = await Promise.all([
+    getMissionInputsAsItems(activeMissionId),
+    fetch(`${API_BASE}/missions/${activeMissionId}/knowledge?exclude_fp=true`).then(r => r.json()),
+  ]);
+  const seenKeys = new Set(inputItems.map(i => `${i.data_type}:${i.value}`));
+  const items = [
+    ...inputItems,
+    ...knowledgeItems.filter(i => !seenKeys.has(`${i.data_type}:${i.value}`)),
+  ];
+  const rows = items.map(i => ({
+    type:          i.data_type || '',
+    value:         i.value || '',
+    discovered_by: i.discovered_by || (i._is_input ? 'seed' : ''),
+    first_seen:    (i.first_seen || '').split('T')[0],
+  }));
+  exportCsv(rows, `knowledge-${activeMissionId.slice(0,8)}.csv`);
+});
 
 // Mission back button
 document.getElementById('mv-back')?.addEventListener('click', () => {
@@ -845,6 +1063,14 @@ document.getElementById('modal-ns-submit')?.addEventListener('click', async () =
     if (toolName && key && tools.includes(toolName)) {
       if (!tool_options[toolName]) tool_options[toolName] = {};
       tool_options[toolName][key] = sel.value;
+    }
+  });
+  document.querySelectorAll('#ns-tool-categories .tool-option-bool-input').forEach(inp => {
+    const toolName = inp.dataset.tool;
+    const key = inp.dataset.key;
+    if (toolName && key && tools.includes(toolName)) {
+      if (!tool_options[toolName]) tool_options[toolName] = {};
+      tool_options[toolName][key] = inp.checked;
     }
   });
 
@@ -1089,16 +1315,17 @@ function formatInput(event) {
 }
 
 function getToolColumns(tool) {
-  const toolDef = toolCatalogue.flatMap(c => c.tools).find(t => t.name === tool);
+  const toolDef = getToolDefinition(tool);
   return toolDef?.display_columns || [];
 }
 
 function handleToolStarted(event) {
   const invId = event.invocation_id;
+  const selectedToolOptions = activeScanToolOptions[event.tool] || {};
 
   if (!invId) {
     const inputDesc = formatInput(event);
-    ensureToolSection(event.tool, event.category, inputDesc);
+    ensureToolSection(event.tool, event.category, inputDesc, selectedToolOptions);
     toolSections[event.tool]?.el.classList.add('active');
     updateToolStatus(event.tool, '<span class="spinner"></span> running…');
     updateDagNodeStatus(event.tool, 'running');
@@ -1121,6 +1348,7 @@ function handleToolStarted(event) {
       <span class="inv-toggle-icon" title="Réduire / agrandir" onclick="const b=this.closest('.invocation-block');b.classList.toggle('open');this.textContent=b.classList.contains('open')?'▼':'▶'">▼</span>
       <span class="inv-tool-badge">${escHtml(event.tool)}</span>
       ${catId ? `<span class="cat-badge cat-${escHtml(catId)}">${escHtml(getCatLabel(catId))}</span>` : ''}
+      ${renderToolOptionBadge(event.tool, selectedToolOptions)}
       <span class="inv-input-desc" title="${escHtml(inputDesc)}">${escHtml(inputDesc)}</span>
       <span class="inv-status running" id="invst-${escHtml(invId)}"><span class="spinner"></span> running</span>
       <span class="inv-count" id="invcnt-${escHtml(invId)}">0 results</span>
@@ -1221,9 +1449,14 @@ function handleToolCompleted(event) {
   const invId = event.invocation_id;
 
   if (!invId) {
-    updateToolStatus(event.tool, `✓ ${event.total} result${event.total !== 1 ? 's' : ''} · ${event.duration_s}s`);
+    const errBadge = event.partial_errors
+      ? ` <span class="inv-partial-error" title="${escHtml(event.partial_errors)}">⚠ partial errors</span>`
+      : '';
+    updateToolStatus(event.tool,
+      `✓ ${event.total} result${event.total !== 1 ? 's' : ''} · ${event.duration_s}s${errBadge}`
+    );
     toolSections[event.tool]?.el.classList.remove('active');
-    updateDagNodeStatus(event.tool, 'done');
+    updateDagNodeStatus(event.tool, event.partial_errors ? 'warn' : 'done');
     return;
   }
 
@@ -1331,12 +1564,12 @@ function handleWsEvent(msg) {
 
 // ── Non-streaming tool sections (accordion) ────────────────────────────────────
 
-function ensureToolSection(tool, categoryId, inputDesc = '') {
+function ensureToolSection(tool, categoryId, inputDesc = '', selectedToolOptions = null) {
   if (toolSections[tool]) return;
 
   const catId = categoryId || toolCategoryMap[tool] || null;
   const cols = getToolColumns(tool);
-  const toolDef2 = toolCatalogue.flatMap(c => c.tools).find(t => t.name === tool);
+  const toolDef2 = getToolDefinition(tool);
   const hasAi = toolDef2?.requires_ai_filter || false;
 
   const section = document.createElement('div');
@@ -1346,6 +1579,7 @@ function ensureToolSection(tool, categoryId, inputDesc = '') {
       <span class="toggle-icon">▶</span>
       <span class="tool-badge">${escHtml(tool)}</span>
       ${catId ? `<span class="cat-badge cat-${escHtml(catId)}">${escHtml(getCatLabel(catId))}</span>` : ''}
+      ${renderToolOptionBadge(tool, selectedToolOptions)}
       ${inputDesc ? `<span class="tool-input-desc" title="${escHtml(inputDesc)}">← ${escHtml(inputDesc)}</span>` : ''}
       <span class="tool-status" id="ts-${tool}">pending…</span>
     </div>
@@ -1613,9 +1847,11 @@ async function loadScan(scanId) {
   Object.keys(toolSections).forEach(k => delete toolSections[k]);
   Object.keys(invocationBlocks).forEach(k => delete invocationBlocks[k]);
   Object.keys(toolInvocationCount).forEach(k => delete toolInvocationCount[k]);
+  activeScanToolOptions = {};
 
   try {
     const scan = await fetch(`${API_BASE}/scans/${scanId}`).then(r => r.json());
+    activeScanToolOptions = scan.tool_options || {};
     // Ensure activeMissionId is set (needed for back button)
     if (scan.mission_id && !activeMissionId) {
       activeMissionId = scan.mission_id;
@@ -1655,7 +1891,7 @@ async function loadScan(scanId) {
     const allToolRuns = scan.tool_runs || [];
 
     allToolRuns.forEach(run => {
-      ensureToolSection(run.tool);
+      ensureToolSection(run.tool, null, '', activeScanToolOptions[run.tool]);
       if (run.status === 'completed') {
         updateToolStatus(run.tool, `✓ ${run.total || 0} results · ${(run.duration_s||0).toFixed(1)}s`);
         updateDagNodeStatus(run.tool, 'done');
@@ -1785,6 +2021,11 @@ function renderToolsPage(categories) {
         badges.push('<span class="tp-badge tp-badge-stream">⚡ streaming</span>');
       } else {
         badges.push('<span class="tp-badge tp-badge-batch">⏳ batch</span>');
+      }
+      if (tool.supports_lambda) {
+        badges.push('<span class="tp-badge tp-badge-lambda">λ lambda</span>');
+      } else {
+        badges.push('<span class="tp-badge tp-badge-local">🖥 local only</span>');
       }
       if (tool.requires_ai_filter) {
         badges.push('<span class="tp-badge tp-badge-ai">🤖 AI filtered</span>');

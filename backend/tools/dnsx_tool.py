@@ -27,7 +27,7 @@ class DnsxTool(BaseTool):
     output_types: list[DataType] = [DataType.DNS_A, DataType.DNS_AAAA, DataType.DNS_CNAME,
                                      DataType.DNS_MX, DataType.DNS_NS, DataType.DNS_TXT,
                                      DataType.IP]
-    phase: int = 2
+    phase: int = 3
     display_columns: list[str] = ['host', 'a', 'aaaa', 'cname', 'mx', 'ns', 'txt']
     wait_for: list[str] = ['subfinder', 'amass', 'crtsh']
     lambda_strategy: str = "single"   # generate_invocations() handles chunking

@@ -1,0 +1,560 @@
+patterns:
+  # ============================================================
+  # PATTERNS DEJA DANS ALTERX PAR DEFAUT (reference)
+  # - "{{word}}-{{sub}}.{{suffix}}"
+  # - "{{sub}}-{{word}}.{{suffix}}"
+  # - "{{word}}.{{sub}}.{{suffix}}"
+  # - "{{sub}}.{{word}}.{{suffix}}"
+  # - "{{sub}}{{number}}.{{suffix}}"
+  # - "{{word}}.{{suffix}}"
+  # - "{{sub}}{{word}}.{{suffix}}"
+  # - "{{region}}.{{sub}}.{{suffix}}"
+  # ============================================================
+
+  # --- DOUBLE MOT (absent par defaut) ---
+  # ex: api-v2-dev.target.com, dev-api-internal.target.com
+  - "{{word}}-{{word2}}-{{sub}}.{{suffix}}"
+  - "{{sub}}-{{word}}-{{word2}}.{{suffix}}"
+  - "{{word}}-{{sub}}-{{word2}}.{{suffix}}"
+  - "{{word}}.{{word2}}.{{sub}}.{{suffix}}"
+  - "{{word}}.{{sub}}.{{word2}}.{{suffix}}"
+
+  # --- NOMBRE EN PREFIXE (absent par defaut, alterx met number en suffixe) ---
+  # ex: 1.api.target.com, 01-api.target.com
+  - "{{number}}.{{sub}}.{{suffix}}"
+  - "{{number}}-{{sub}}.{{suffix}}"
+  - "{{number}}{{sub}}.{{suffix}}"
+
+  # --- NOMBRE ENTRE MOTS ---
+  # ex: api1prod.target.com, dev2api.target.com
+  - "{{word}}{{number}}{{word2}}.{{suffix}}"
+  - "{{word}}-{{number}}-{{word2}}.{{suffix}}"
+
+  # --- ENVIRONMENT + REGION COMBINE (absent par defaut) ---
+  # ex: us-east-prod-api.target.com, eu-dev-api.target.com
+  - "{{region}}-{{word}}-{{sub}}.{{suffix}}"
+  - "{{word}}-{{region}}-{{sub}}.{{suffix}}"
+  - "{{region}}-{{word}}.{{suffix}}"
+  - "{{word}}-{{region}}.{{suffix}}"
+  - "{{region}}{{number}}.{{sub}}.{{suffix}}"
+
+  # --- CLOUD PROVIDER PATTERNS (absent par defaut) ---
+  # ex: aws-api.target.com, gcp-prod.target.com, azure-dev.target.com
+  - "{{cloud}}-{{sub}}.{{suffix}}"
+  - "{{sub}}-{{cloud}}.{{suffix}}"
+  - "{{cloud}}.{{sub}}.{{suffix}}"
+  - "{{cloud}}-{{word}}.{{suffix}}"
+  - "{{word}}-{{cloud}}.{{suffix}}"
+
+  # --- PROTOCOLE / PORT DANS LE NOM (patterns reels observes) ---
+  # ex: grpc-api.target.com, ws-prod.target.com, https-internal.target.com
+  - "{{proto}}-{{sub}}.{{suffix}}"
+  - "{{sub}}-{{proto}}.{{suffix}}"
+  - "{{proto}}.{{sub}}.{{suffix}}"
+
+  # --- VERSION SEMANTIQUE (absent par defaut) ---
+  # ex: api-v1.target.com, v2-api.target.com, api-v1-0.target.com
+  - "{{sub}}-v{{number}}.{{suffix}}"
+  - "v{{number}}-{{sub}}.{{suffix}}"
+  - "{{word}}-v{{number}}.{{suffix}}"
+  - "v{{number}}.{{sub}}.{{suffix}}"
+  - "v{{number}}.{{suffix}}"
+  - "{{sub}}-v{{number}}-{{number2}}.{{suffix}}"
+
+  # --- ANNEE / DATE (commenté par defaut dans alterx) ---
+  # ex: api-2024.target.com, backup-2023-01.target.com
+  - "{{sub}}-{{year}}.{{suffix}}"
+  - "{{word}}-{{year}}.{{suffix}}"
+  - "{{year}}-{{sub}}.{{suffix}}"
+  - "{{year}}.{{sub}}.{{suffix}}"
+  - "{{sub}}-{{year}}-{{number}}.{{suffix}}"
+
+  # --- UNDERSCORE (certaines orgas utilisent _ dans leurs sous-domaines internes) ---
+  # ex: api_prod.target.com
+  - "{{word}}_{{sub}}.{{suffix}}"
+  - "{{sub}}_{{word}}.{{suffix}}"
+
+  # --- PREFIXES INTERNES SPECIFIQUES ---
+  # ex: int-api.target.com, ext-api.target.com, priv-api.target.com
+  - "{{visibility}}-{{sub}}.{{suffix}}"
+  - "{{sub}}-{{visibility}}.{{suffix}}"
+  - "{{visibility}}.{{sub}}.{{suffix}}"
+
+  # --- DATACENTER / ZONE (absent par defaut) ---
+  # ex: dc1-api.target.com, zone2-prod.target.com, pop3-cdn.target.com
+  - "{{dc}}-{{sub}}.{{suffix}}"
+  - "{{sub}}-{{dc}}.{{suffix}}"
+  - "{{dc}}.{{sub}}.{{suffix}}"
+  - "{{dc}}{{number}}-{{sub}}.{{suffix}}"
+  - "{{sub}}-{{dc}}{{number}}.{{suffix}}"
+
+  # --- CLUSTER / NODE (kubernetes, microservices) ---
+  # ex: k8s-api.target.com, cluster1-prod.target.com, node2-api.target.com
+  - "{{cluster}}-{{sub}}.{{suffix}}"
+  - "{{sub}}-{{cluster}}.{{suffix}}"
+  - "{{cluster}}.{{sub}}.{{suffix}}"
+  - "{{cluster}}{{number}}.{{suffix}}"
+  - "{{cluster}}{{number}}.{{sub}}.{{suffix}}"
+
+  # --- TRIPLE NIVEAU (recursion simulee sans recursion reelle) ---
+  # ex: v1.api.internal.target.com
+  - "{{word}}.{{sub}}.{{word2}}.{{suffix}}"
+  - "{{sub1}}.{{sub}}.{{suffix}}"
+
+  # --- COMBINAISONS NUMERO + REGION ---
+  # ex: us1-api.target.com, eu2-prod.target.com
+  - "{{region}}{{number}}-{{sub}}.{{suffix}}"
+  - "{{sub}}-{{region}}{{number}}.{{suffix}}"
+
+  # --- MOT COLLE AVEC TIRET PUIS NOMBRE ---
+  # ex: api-01.target.com, prod-001.target.com (zero-padded)
+  - "{{sub}}-0{{number}}.{{suffix}}"
+  - "{{word}}-0{{number}}.{{suffix}}"
+  - "{{sub}}-00{{number}}.{{suffix}}"
+
+  # --- SUFFIXE DE SERVICE (patterns microservices courants) ---
+  # ex: api-service.target.com, auth-svc.target.com, payments-ms.target.com
+  - "{{sub}}-{{svctype}}.{{suffix}}"
+  - "{{word}}-{{svctype}}.{{suffix}}"
+
+  # --- SOUS-DOMAINE AVEC SEPARATEUR POINT TRIPLE NIVEAU ---
+  # ex: new.api.target.com, old.auth.target.com, beta.payments.target.com
+  - "{{lifecycle}}.{{sub}}.{{suffix}}"
+  - "{{sub}}.{{lifecycle}}.{{suffix}}"
+
+  # --- COMBINAISONS AVEC sub1 (multi-niveau, si disponible) ---
+  - "{{word}}.{{sub1}}.{{sub}}.{{suffix}}"
+  - "{{sub1}}-{{word}}.{{suffix}}"
+  - "{{word}}-{{sub1}}.{{suffix}}"
+
+
+payloads:
+  # Mots supplementaires au-dela du defaut
+  word:
+    - api
+    - auth
+    - admin
+    - app
+    - web
+    - mobile
+    - internal
+    - external
+    - private
+    - public
+    - secure
+    - proxy
+    - gateway
+    - edge
+    - backend
+    - frontend
+    - service
+    - platform
+    - portal
+    - dashboard
+    - console
+    - manage
+    - management
+    - status
+    - health
+    - metrics
+    - monitor
+    - log
+    - logs
+    - audit
+    - data
+    - db
+    - database
+    - cache
+    - queue
+    - worker
+    - jobs
+    - cron
+    - batch
+    - stream
+    - events
+    - webhook
+    - cdn
+    - media
+    - assets
+    - static
+    - files
+    - upload
+    - download
+    - images
+    - video
+    - docs
+    - wiki
+    - help
+    - support
+    - mail
+    - smtp
+    - imap
+    - vpn
+    - remote
+    - ssh
+    - rdp
+    - ftp
+    - sftp
+    - backup
+    - restore
+    - archive
+    - old
+    - new
+    - legacy
+    - next
+    - test
+    - testing
+    - qa
+    - uat
+    - demo
+    - sandbox
+    - lab
+    - labs
+    - dev
+    - develop
+    - development
+    - stage
+    - staging
+    - preprod
+    - prod
+    - production
+    - live
+    - canary
+    - beta
+    - alpha
+    - release
+    - rc
+    - hotfix
+    - patch
+    - corp
+    - corporate
+    - intranet
+    - extranet
+    - partner
+    - partners
+    - client
+    - clients
+    - customer
+    - customers
+    - user
+    - users
+    - account
+    - accounts
+    - billing
+    - payment
+    - payments
+    - checkout
+    - shop
+    - store
+    - cart
+    - order
+    - orders
+    - search
+    - analytics
+    - tracking
+    - reports
+    - reporting
+    - graph
+    - graphql
+    - rest
+    - grpc
+    - ws
+    - socket
+    - realtime
+    - push
+    - notify
+    - notification
+    - notifications
+    - feed
+    - rss
+    - sitemap
+    - robots
+    - ads
+    - ad
+    - promo
+    - marketing
+    - cms
+    - content
+    - blog
+    - news
+    - forum
+    - community
+    - chat
+    - video
+    - live
+
+  # Deuxieme mot pour les patterns double-mot
+  word2:
+    - api
+    - internal
+    - external
+    - prod
+    - dev
+    - staging
+    - test
+    - service
+    - backend
+    - proxy
+    - gateway
+    - public
+    - private
+    - secure
+    - admin
+    - auth
+    - legacy
+    - new
+    - old
+    - v2
+    - v3
+
+  # Sous-domaine supplementaire pour patterns multi-niveaux
+  sub1:
+    - api
+    - auth
+    - app
+    - web
+    - internal
+    - admin
+    - service
+    - gateway
+    - backend
+    - proxy
+
+  # Regions etendues (alterx en a quelques-unes, on complete)
+  region:
+    - us
+    - eu
+    - ap
+    - us-east
+    - us-west
+    - us-east-1
+    - us-east-2
+    - us-west-1
+    - us-west-2
+    - eu-west
+    - eu-west-1
+    - eu-west-2
+    - eu-west-3
+    - eu-central
+    - eu-central-1
+    - eu-north-1
+    - eu-south-1
+    - ap-east
+    - ap-south
+    - ap-southeast
+    - ap-northeast
+    - ap-southeast-1
+    - ap-southeast-2
+    - ap-northeast-1
+    - ap-northeast-2
+    - ap-south-1
+    - ca-central
+    - ca-central-1
+    - sa-east
+    - sa-east-1
+    - me-south-1
+    - af-south-1
+    - ams
+    - fra
+    - lon
+    - sin
+    - syd
+    - tok
+    - nyc
+    - sfo
+    - iad
+    - dfw
+    - sea
+    - lax
+    - chi
+    - atl
+    - mia
+    - par
+    - ber
+    - ams
+    - mad
+    - mum
+    - del
+    - hkg
+    - sgp
+    - seo
+    - tyo
+
+  # Cloud providers
+  cloud:
+    - aws
+    - gcp
+    - azure
+    - cf
+    - cloudflare
+    - fastly
+    - akamai
+    - cloudfront
+    - heroku
+    - k8s
+    - eks
+    - gke
+    - aks
+    - lambda
+    - fargate
+    - serverless
+
+  # Protocoles / types de connexion
+  proto:
+    - grpc
+    - ws
+    - wss
+    - http
+    - https
+    - tcp
+    - udp
+    - mqtt
+    - amqp
+    - rtmp
+    - rtsp
+    - h2
+    - h3
+    - quic
+
+  # Annees recentes
+  year:
+    - 2010
+    - 2011
+    - 2012
+    - 2013
+    - 2014
+    - 2015
+    - 2016
+    - 2017
+    - 2018
+    - 2019
+    - 2020
+    - 2021
+    - 2022
+    - 2023
+    - 2024
+    - 2025
+    - 2026
+    - 2027
+    - 2028
+
+  # Visibilite interne/externe
+  visibility:
+    - int
+    - ext
+    - internal
+    - external
+    - priv
+    - private
+    - pub
+    - public
+    - corp
+    - dmz
+
+  # Datacenter / zone / POP
+  dc:
+    - dc
+    - dc1
+    - dc2
+    - dc3
+    - zone
+    - zone1
+    - zone2
+    - az
+    - az1
+    - az2
+    - pop
+    - pop1
+    - pop2
+    - colo
+    - rack
+    - row
+
+  # Cluster / node (kubernetes, infra)
+  cluster:
+    - cluster
+    - node
+    - worker
+    - master
+    - primary
+    - secondary
+    - replica
+    - shard
+    - pod
+    - k8s
+    - kube
+    - infra
+    - host
+
+  # Type de service (microservices)
+  svctype:
+    - svc
+    - service
+    - ms
+    - microservice
+    - api
+    - srv
+    - server
+    - app
+    - daemon
+    - agent
+    - handler
+    - processor
+    - consumer
+    - producer
+
+  # Lifecycle / maturite
+  lifecycle:
+    - new
+    - old
+    - legacy
+    - next
+    - beta
+    - alpha
+    - stable
+    - latest
+    - current
+    - previous
+    - v1
+    - v2
+    - v3
+
+  # Nombres etendus
+  number:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    - 6
+    - 7
+    - 8
+    - 9
+    - 10
+    - 01
+    - 02
+    - 03
+    - 04
+    - 05
+    - 06
+    - 07
+    - 08
+    - 09
+    - 001
+    - 002
+    - 003
+    - 004
+    - 005
+    - 006
+    - 007
+    - 008
+    - 009
+
+  number2:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5

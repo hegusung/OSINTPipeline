@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
 
-from tools.base import BaseTool, DataType, StreamCallback, ToolCategory, ToolResult
+from tools.base import BaseTool, DataType, StreamCallback, ToolCategory, ToolResult, make_result
 
 # All candidate formats with their template keys
 EMAIL_FORMATS: list[tuple[str, str]] = [
@@ -100,29 +100,34 @@ def _generate_emails(
     if not first or not last:
         return []
 
+    if not domain:
+        return []
+
     if format_template:
-        # Single dominant format
         email = _apply_format(format_template, first, last, domain)
         label = next((lbl for fmt, lbl in EMAIL_FORMATS if fmt == format_template), "custom")
-        return [{
-            "name": f"{first.capitalize()} {last.capitalize()}",
-            "email": email,
-            "format": label,
-            "pattern_confidence": "dominant",
-            "source": "crosslinked",
-        }]
+        return [make_result(
+            "credential",
+            email,
+            source="crosslinked",
+            name=f"{first.capitalize()} {last.capitalize()}",
+            email=email,
+            format=label,
+            pattern_confidence="dominant",
+        )]
     else:
-        # All formats, marked as speculative
         results = []
         for fmt, label in EMAIL_FORMATS:
             email = _apply_format(fmt, first, last, domain)
-            results.append({
-                "name": f"{first.capitalize()} {last.capitalize()}",
-                "email": email,
-                "format": label,
-                "pattern_confidence": "speculative",
-                "source": "crosslinked",
-            })
+            results.append(make_result(
+                "credential",
+                email,
+                source="crosslinked",
+                name=f"{first.capitalize()} {last.capitalize()}",
+                email=email,
+                format=label,
+                pattern_confidence="speculative",
+            ))
         return results
 
 
@@ -149,7 +154,7 @@ class CrossLinkedTool(BaseTool):
     requires_ai_filter: bool = False
     input_types: list[DataType] = [DataType.EMAIL, DataType.PERSON]
     output_types: list[DataType] = [DataType.CREDENTIAL]
-    phase: int = 3
+    phase: int = 2
     display_columns: list[str] = ['name', 'email', 'format', 'pattern_confidence']
 
     async def run(
@@ -169,19 +174,24 @@ class CrossLinkedTool(BaseTool):
         known_emails = _collect_known_emails(context, target)
         dominant_fmt = _detect_dominant_pattern(known_emails, target)
 
-        if dominant_fmt:
+        if dominant_fmt and len(known_emails) >= 3:
             label = next((lbl for fmt, lbl in EMAIL_FORMATS if fmt == dominant_fmt), dominant_fmt)
-            # Emit a metadata item so the UI can show it
-            meta_item = {
-                "type": "pattern_detected",
-                "pattern": label,
-                "template": dominant_fmt,
-                "based_on": len(known_emails),
-                "note": f"Dominant pattern '{label}' detected from {len(known_emails)} known email(s)",
-            }
+            meta_item = make_result(
+                "exposure",
+                f"crosslinked-pattern:{target}:{label}",
+                source=self.name,
+                display=False,
+                kind="pattern_detected",
+                pattern=label,
+                template=dominant_fmt,
+                based_on=len(known_emails),
+                note=f"Dominant pattern '{label}' detected from {len(known_emails)} known email(s)",
+            )
             items.append(meta_item)
             if on_result:
                 await on_result(meta_item)
+        else:
+            dominant_fmt = None
 
         # --- Step 2: run crosslinked binary ---
         cmd = [
@@ -212,9 +222,11 @@ class CrossLinkedTool(BaseTool):
                 duration_s=time.monotonic() - start,
             )
 
+        stderr_text = ""
         try:
-            _, _ = await proc.communicate()
+            _, stderr_bytes = await proc.communicate()
             await proc.wait()
+            stderr_text = stderr_bytes.decode("utf-8", errors="replace")
         except Exception as exc:
             return ToolResult(
                 tool=self.name,
@@ -248,10 +260,18 @@ class CrossLinkedTool(BaseTool):
                     duration_s=time.monotonic() - start,
                 )
 
+        error = None
+        if (proc.returncode or 0) != 0 and not [i for i in items if i.get("_display", True)]:
+            error = f"crosslinked exited with code {proc.returncode}: {stderr_text[:300]}"
+        elif (proc.returncode or 0) != 0:
+            error = f"crosslinked exited with code {proc.returncode} but produced partial results"
+
         return ToolResult(
             tool=self.name,
             items=items,
+            error=error,
             duration_s=time.monotonic() - start,
+            raw_stderr=stderr_text,
         )
 
     async def parse_output(self, raw: str) -> list[dict[str, Any]]:

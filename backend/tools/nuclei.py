@@ -21,7 +21,7 @@ class NucleiTool(BaseTool):
     dependencies: list[str] = ["httpx"]
     input_types: list[DataType] = [DataType.URL, DataType.HTTP_DATA]
     output_types: list[DataType] = [DataType.VULN]
-    phase: int = 4
+    phase: int = 6
     display_columns: list[str] = ['severity', 'name', 'template_id', 'url', 'matcher_name']
     severity_column: str = "severity"
     lambda_strategy: str = "single"   # generate_invocations() handles per-item dispatch

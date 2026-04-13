@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 import uuid
 from typing import Any, Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 
 import database as db
 from ai.filter import run_ai_filter
@@ -143,6 +145,7 @@ async def list_tools() -> dict[str, Any]:
                     "category": cat.value,
                     "display_columns": t.display_columns,
                     "severity_column": t.severity_column,
+                    "supports_lambda": t.supports_lambda,
                     "api_keys": t.api_keys,
                     "options": t.options,
                 }
@@ -153,7 +156,7 @@ async def list_tools() -> dict[str, Any]:
     # Expose phase labels and pipeline settings from pipeline_config
     try:
         from pipeline_config import PHASES, PHASE_LABEL_DEFAULT, RESULTS_PAGE_SIZE, \
-                                    APP_NAME, SCAN_INPUT_TYPES
+                                    APP_NAME, SCAN_INPUT_TYPES, DATA_TYPE_COLUMNS
         phases = {
             str(n): {"label": p["label"], "description": p.get("description", "")}
             for n, p in PHASES.items()
@@ -167,6 +170,7 @@ async def list_tools() -> dict[str, Any]:
             "ip":     {"label": "IP",     "placeholder": "192.168.1.1"},
             "url":    {"label": "URL",    "placeholder": "https://example.com"},
         }
+        DATA_TYPE_COLUMNS = {}
 
     return {
         "categories": categories,
@@ -174,6 +178,7 @@ async def list_tools() -> dict[str, Any]:
         "page_size": RESULTS_PAGE_SIZE,
         "app_name": APP_NAME,
         "scan_input_types": SCAN_INPUT_TYPES,
+        "data_type_columns": DATA_TYPE_COLUMNS,
     }
 
 
@@ -239,6 +244,15 @@ async def get_mission_knowledge(
         raise HTTPException(status_code=404, detail="Mission not found")
     return await db.get_mission_knowledge(mission_id, data_type=data_type,
                                           exclude_false_positives=exclude_fp)
+
+
+@router.get('/artifacts/{filename}')
+async def download_artifact(filename: str):
+    safe_name = os.path.basename(filename)
+    artifact_path = os.path.join('/data/reports', safe_name)
+    if not os.path.isfile(artifact_path):
+        raise HTTPException(status_code=404, detail='Artifact not found')
+    return FileResponse(artifact_path, filename=safe_name, media_type='application/octet-stream')
 
 
 @router.delete("/missions/{mission_id}", status_code=200)
@@ -355,6 +369,22 @@ async def create_scan(body: ScanCreate, background_tasks: BackgroundTasks) -> di
         seed_type = DataType.DOMAIN
 
     reachable_types: set[DataType] = {seed_type}
+
+    # Also consider data types already present in the mission knowledge.
+    # This allows reporting/post-processing tools (e.g. reconroyale) to run
+    # against existing mission results even when selected alone.
+    try:
+        existing_by_type = await db.get_mission_results_by_type(body.mission_id)
+        for dt_str, rows in (existing_by_type or {}).items():
+            if not rows:
+                continue
+            try:
+                reachable_types.add(DataType(dt_str))
+            except ValueError:
+                continue
+    except Exception:
+        pass
+
     changed = True
     while changed:
         changed = False
@@ -377,8 +407,8 @@ async def create_scan(body: ScanCreate, background_tasks: BackgroundTasks) -> di
     ]
 
     scan_id = str(uuid.uuid4())
-    scan = await db.create_scan(scan_id, target, tools, mission_id=body.mission_id)
     _tool_opts: dict = dict(body.tool_options or {})
+    scan = await db.create_scan(scan_id, target, tools, mission_id=body.mission_id, tool_options=_tool_opts)
     try:
         background_tasks.add_task(
             run_scan, scan_id, target, tools, body.mission_id, input_type,
@@ -1127,13 +1157,7 @@ async def _run_scan_inner(
             total_duration = 0.0
             errors: list[str] = []
 
-            # Collect all payloads (first already consumed + rest of generator)
-            payloads: list[dict] = [first_payload]
-            async for payload in gen:
-                payloads.append(payload)
-
-            # Pre-warm: ensure Lambda is deployed/checked ONCE before parallel fire
-            # (avoid all coroutines racing on _deploy_lock and serialising)
+            # Pre-warm: ensure Lambda is deployed/checked ONCE before streaming
             mode = await le.get_mode()
             if mode == "remote":
                 import lambda_deploy as _ld
@@ -1145,19 +1169,15 @@ async def _run_scan_inner(
                         duration_s=0.0, raw_stdout="", raw_stderr=msg,
                     )
 
-            # Parallel invocations bounded by LAMBDA_MAX_CONCURRENCY from pipeline_config
             try:
                 from pipeline_config import LAMBDA_MAX_CONCURRENCY as _concurrency
             except ImportError:
                 _concurrency = 10
             sem = asyncio.Semaphore(_concurrency)
 
-            logger.info(
-                "[scan:%s] Tool %s — parallel generate_invocations: %d payloads, concurrency=%d",
-                scan_id, tool_name, len(payloads), _concurrency,
-            )
-
             t_gather_start = time.monotonic()
+            invocation_idx = 0
+            pending_tasks: list[asyncio.Task] = []
 
             async def _invoke_with_payload(idx: int, payload: dict) -> None:
                 nonlocal total_duration
@@ -1167,8 +1187,8 @@ async def _run_scan_inner(
                     lres = await le.invoke_tool(tool_name, target, payload_ctx)
                     elapsed = time.monotonic() - t0
                     logger.info(
-                        "[scan:%s] Tool %s — invocation %d/%d done in %.1fs (error=%s)",
-                        scan_id, tool_name, idx + 1, len(payloads), elapsed, lres.get("error"),
+                        "[scan:%s] Tool %s — invocation %d done in %.1fs (error=%s)",
+                        scan_id, tool_name, idx + 1, elapsed, lres.get("error"),
                     )
                     if lres.get("error"):
                         errors.append(f"invocation {idx}: {lres['error']}")
@@ -1177,11 +1197,26 @@ async def _run_scan_inner(
                         all_items.append(item)
                     total_duration += lres.get("duration_s", 0.0)
 
-            await asyncio.gather(
-                *[_invoke_with_payload(i, p) for i, p in enumerate(payloads)]
-            )
+            # Stream: submit Lambda tasks as soon as each payload is yielded
+            # First payload already consumed — submit it immediately
+            task = asyncio.create_task(_invoke_with_payload(invocation_idx, first_payload))
+            pending_tasks.append(task)
+            invocation_idx += 1
+
+            async for payload in gen:
+                task = asyncio.create_task(_invoke_with_payload(invocation_idx, payload))
+                pending_tasks.append(task)
+                invocation_idx += 1
+
             logger.info(
-                "[scan:%s] Tool %s — gather complete in %.1fs wall-clock",
+                "[scan:%s] Tool %s — streaming generate_invocations: %d tasks submitted, concurrency=%d",
+                scan_id, tool_name, len(pending_tasks), _concurrency,
+            )
+
+            # Wait for all submitted tasks to complete
+            await asyncio.gather(*pending_tasks)
+            logger.info(
+                "[scan:%s] Tool %s — all invocations complete in %.1fs wall-clock",
                 scan_id, tool_name, time.monotonic() - t_gather_start,
             )
 
@@ -1387,7 +1422,9 @@ async def _run_scan_inner(
         async with context_lock:
             ctx_snapshot = {k: list(v) if isinstance(v, list) else v for k, v in context.items()}
 
-        # Filter context: skip items already processed by this tool in this mission
+        # Filter context: skip items already processed by this tool in this mission.
+        # Exception: mission seed inputs (_source == "mission") are always kept —
+        # they represent the core targets and should always be processed.
         if mission_id and tool.input_types:
             for key in list(ctx_snapshot.keys()):
                 if not isinstance(ctx_snapshot[key], list):
@@ -1395,6 +1432,10 @@ async def _run_scan_inner(
                 filtered = []
                 for item in ctx_snapshot[key]:
                     if not isinstance(item, dict):
+                        filtered.append(item)
+                        continue
+                    # Always keep mission seed inputs
+                    if item.get("_source") == "mission":
                         filtered.append(item)
                         continue
                     pv = _primary_value(item)
@@ -1593,13 +1634,16 @@ async def _run_scan_inner(
             await manager.broadcast(scan_id, {"event": "error", "tool": tool_name,
                                                "message": result.error})
         else:
-            await db.update_tool_run(run_id, status="completed", total=len(collected),
+            status = "completed_with_errors" if result.error else "completed"
+            await db.update_tool_run(run_id, status=status, total=len(collected),
                                      duration_s=result.duration_s,
                                      raw_stdout=result.raw_stdout or "",
-                                     raw_stderr=result.raw_stderr or "")
+                                     raw_stderr=result.raw_stderr or "",
+                                     error=result.error or None)
             await manager.broadcast(scan_id, {
                 "event": "tool_completed", "tool": tool_name,
                 "total": len(collected), "duration_s": round(result.duration_s, 2),
+                "partial_errors": result.error or None,
             })
             if tool.requires_ai_filter and collected:
                 await _run_ai_filter_for_tool(scan_id, tool_name, tool, collected)

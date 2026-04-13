@@ -20,13 +20,28 @@ class NmapTool(BaseTool):
     dependencies: list[str] = ["dnsx"]
     input_types: list[DataType] = [DataType.IP]
     output_types: list[DataType] = [DataType.PORT, DataType.URL]
-    phase: int = 3
+    phase: int = 4
     display_columns: list[str] = ['host', 'ip', 'port', 'protocol', 'service', 'version', 'state']
     lambda_strategy: str = "single"   # generate_invocations() handles per-item dispatch
 
+    options: list = [
+        {
+            "key":     "profile",
+            "label":   "Port range",
+            "type":    "select",
+            "default": "top100",
+            "choices": [
+                {"value": "top100",   "label": "Top 100 ports (fast, default)"},
+                {"value": "top1000",  "label": "Top 1000 ports"},
+                {"value": "allports", "label": "All 65535 ports (slow)"},
+            ],
+        }
+    ]
+
     async def generate_invocations(self, target: str, inputs: list, context: dict):
+        profile = context.get("_tool_options", {}).get(self.name, {}).get("profile", "top100")
         for item in inputs:
-            yield {"item": item}
+            yield {"item": item, "profile": profile}
 
     async def run(
         self,
@@ -56,8 +71,22 @@ class NmapTool(BaseTool):
                             ips.add(ip)
         targets = list(ips) if ips else [target]
 
+        # Read profile from payload or tool options
+        profile = "top100"
+        if payload and "profile" in payload:
+            profile = payload["profile"]
+        else:
+            profile = context.get("_tool_options", {}).get(self.name, {}).get("profile", "top100")
+
+        if profile == "allports":
+            port_args = ["-p-"]
+        elif profile == "top1000":
+            port_args = ["--top-ports", "1000"]
+        else:  # top100
+            port_args = ["--top-ports", "100"]
+
         # -sT = TCP connect scan (no raw sockets, works in Lambda/containers)
-        cmd = [NMAP_BIN, "-sT", "-sV", "--top-ports", "100", "-T4", "-oX", "-"] + targets
+        cmd = [NMAP_BIN, "-sT", "-sV"] + port_args + ["-T4", "-oX", "-"] + targets
 
         try:
             proc = await asyncio.create_subprocess_exec(

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import settings_cache
 import time
 from typing import Any, Optional
 
 import aiohttp
 
-from tools.base import BaseTool, DataType, StreamCallback, ToolCategory, ToolResult
+from tools.base import BaseTool, DataType, StreamCallback, ToolCategory, ToolResult, make_result
 
 _GITHUB_API = "https://api.github.com"
 
@@ -26,7 +25,7 @@ class GithubReconTool(BaseTool):
     category: ToolCategory = ToolCategory.SOCIAL
     requires_ai_filter: bool = True
     input_types: list[DataType] = [DataType.DOMAIN]
-    output_types: list[DataType] = [DataType.PERSON, DataType.SECRET]
+    output_types: list[DataType] = [DataType.EXPOSURE, DataType.SECRET]
     phase: int = 0
     api_keys: list = [{'key': 'GITHUB_TOKEN', 'label': 'GitHub Token', 'hint_url': 'https://github.com/settings/tokens'}]
     display_columns: list[str] = ['login', 'repo', 'description', 'url', 'language', 'stars']
@@ -39,6 +38,18 @@ class GithubReconTool(BaseTool):
     ) -> ToolResult:
         start = time.monotonic()
         items: list[dict[str, Any]] = []
+        warnings: list[str] = []
+        seen_values: set[str] = set()
+
+        async def emit(item: dict[str, Any]) -> None:
+            value = item.get("value", "")
+            if value and value in seen_values:
+                return
+            if value:
+                seen_values.add(value)
+            items.append(item)
+            if on_result:
+                await on_result(item)
 
         token = await settings_cache.get("GITHUB_TOKEN")
         headers: dict[str, str] = {
@@ -66,25 +77,20 @@ class GithubReconTool(BaseTool):
                             # Fetch full user profile for name/email
                             login = member.get("login", "")
                             name, email = await self._get_user_info(session, login)
-                            item: dict[str, Any] = {
-                                "type": "member",
-                                "login": login,
-                                "name": name,
-                                "email": email,
-                                "url": member.get("html_url", ""),
-                            }
-                            items.append(item)
-                            if on_result:
-                                await on_result(item)
+                            item = make_result(
+                                "exposure",
+                                member.get("html_url", "") or login,
+                                source=self.name,
+                                kind="github_member",
+                                login=login,
+                                name=name,
+                                email=email,
+                                url=member.get("html_url", ""),
+                            )
+                            await emit(item)
                     else:
-                        # Non-404 error — record but continue
                         text = await resp.text()
-                        items.append(
-                            {
-                                "type": "error",
-                                "message": f"GitHub members endpoint returned {resp.status}: {text[:200]}",
-                            }
-                        )
+                        warnings.append(f"GitHub members endpoint returned {resp.status}: {text[:200]}")
 
                 # 2. If not an org, try as user
                 if not is_org:
@@ -94,16 +100,17 @@ class GithubReconTool(BaseTool):
                     ) as resp:
                         if resp.status == 200:
                             user_data = await resp.json()
-                            item = {
-                                "type": "member",
-                                "login": user_data.get("login", ""),
-                                "name": user_data.get("name", ""),
-                                "email": user_data.get("email", "") or "",
-                                "url": user_data.get("html_url", ""),
-                            }
-                            items.append(item)
-                            if on_result:
-                                await on_result(item)
+                            item = make_result(
+                                "exposure",
+                                user_data.get("html_url", "") or user_data.get("login", ""),
+                                source=self.name,
+                                kind="github_profile",
+                                login=user_data.get("login", ""),
+                                name=user_data.get("name", ""),
+                                email=user_data.get("email", "") or "",
+                                url=user_data.get("html_url", ""),
+                            )
+                            await emit(item)
 
                 # 3. Get public repos
                 repos_endpoint = (
@@ -118,22 +125,24 @@ class GithubReconTool(BaseTool):
                     if resp.status == 200:
                         repos_data = await resp.json()
                         for repo in repos_data or []:
-                            repo_item: dict[str, Any] = {
-                                "type": "repo",
-                                "name": repo.get("name", ""),
-                                "description": repo.get("description", "") or "",
-                                "stars": repo.get("stargazers_count", 0),
-                                "language": repo.get("language", "") or "",
-                                "updated_at": repo.get("updated_at", ""),
-                            }
+                            repo_item = make_result(
+                                "exposure",
+                                repo.get("html_url", "") or f"{org}/{repo.get('name', '')}",
+                                source=self.name,
+                                kind="github_repo",
+                                repo=repo.get("name", ""),
+                                description=repo.get("description", "") or "",
+                                stars=repo.get("stargazers_count", 0),
+                                language=repo.get("language", "") or "",
+                                updated_at=repo.get("updated_at", ""),
+                                url=repo.get("html_url", ""),
+                            )
                             repos.append(repo_item)
-                            items.append(repo_item)
-                            if on_result:
-                                await on_result(repo_item)
+                            await emit(repo_item)
 
                 # 4. Check for secrets in top 10 repos
                 for repo_item in repos[:10]:
-                    repo_name = repo_item["name"]
+                    repo_name = repo_item["repo"]
                     query = f"password OR secret OR api_key repo:{org}/{repo_name}"
                     async with session.get(
                         f"{_GITHUB_API}/search/code",
@@ -143,17 +152,18 @@ class GithubReconTool(BaseTool):
                         if resp.status == 200:
                             search_data = await resp.json()
                             for code_item in search_data.get("items", []) or []:
-                                secret_item: dict[str, Any] = {
-                                    "type": "potential_secret",
-                                    "repo": repo_name,
-                                    "file": code_item.get("path", ""),
-                                    "url": code_item.get("html_url", ""),
-                                }
-                                items.append(secret_item)
-                                if on_result:
-                                    await on_result(secret_item)
+                                secret_item = make_result(
+                                    "secret",
+                                    code_item.get("html_url", "") or f"{repo_name}:{code_item.get('path', '')}",
+                                    source=self.name,
+                                    kind="potential_secret",
+                                    repo=repo_name,
+                                    file=code_item.get("path", ""),
+                                    url=code_item.get("html_url", ""),
+                                )
+                                await emit(secret_item)
                         elif resp.status == 403:
-                            # Rate limited or search not available without auth
+                            warnings.append(f"GitHub code search rate-limited or unavailable for repo {repo_name}")
                             break
 
         except aiohttp.ClientError as exc:
@@ -172,6 +182,7 @@ class GithubReconTool(BaseTool):
         return ToolResult(
             tool=self.name,
             items=items,
+            error='; '.join(warnings) if warnings else None,
             duration_s=time.monotonic() - start,
         )
 
@@ -199,7 +210,7 @@ class GithubReconTool(BaseTool):
         return []
 
     def ai_filter_prompt(self, results: list[dict[str, Any]]) -> str:
-        secrets = [r for r in results if r.get("type") == "potential_secret"]
+        secrets = [r for r in results if r.get("_type") == "secret" or r.get("kind") == "potential_secret"]
         if not secrets:
             return ""
         items_text = "\n".join(

@@ -11,29 +11,56 @@ from tools.base import BaseTool, DataType, StreamCallback, ToolCategory, ToolRes
 
 
 class WhoisTool(BaseTool):
+    supports_lambda: bool = False
     name: str = "whois"
     description: str = "WHOIS domain registration lookup"
     category: ToolCategory = ToolCategory.PASSIVE_RECON
     requires_ai_filter: bool = False
-    input_types: list[DataType] = [DataType.DOMAIN, DataType.IP]
+    input_types: list[DataType] = [DataType.DOMAIN, DataType.IP, DataType.ASN]
     output_types: list[DataType] = [DataType.WHOIS]
-    phase: int = 3
+    phase: int = 4
     display_columns: list[str] = ['registrar', 'org', 'creation_date', 'expiration_date', 'name_servers', 'emails']
 
-    async def _whois_lookup(self, query: str) -> str | None:
-        """Run whois on a single target, return raw output or None on error."""
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                "whois", query,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
-            return stdout.decode("utf-8", errors="replace")
-        except FileNotFoundError:
-            return None
-        except (asyncio.TimeoutError, Exception):
-            return None
+    async def _whois_lookup(self, query: str) -> tuple[str | None, str | None]:
+        """Run whois on a single target with retry/backoff.
+
+        Returns (raw_output, error_code) where error_code is one of:
+        - None
+        - "binary_not_found"
+        - "timeout"
+        - "lookup_failed"
+        """
+        attempts = 3
+        delays = [2, 5]
+
+        for attempt in range(attempts):
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    "whois", query,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
+                if (proc.returncode or 0) != 0 and not stdout:
+                    if attempt < attempts - 1:
+                        await asyncio.sleep(delays[min(attempt, len(delays) - 1)])
+                        continue
+                    return None, "lookup_failed"
+                return stdout.decode("utf-8", errors="replace"), None
+            except FileNotFoundError:
+                return None, "binary_not_found"
+            except asyncio.TimeoutError:
+                if attempt < attempts - 1:
+                    await asyncio.sleep(delays[min(attempt, len(delays) - 1)])
+                    continue
+                return None, "timeout"
+            except Exception:
+                if attempt < attempts - 1:
+                    await asyncio.sleep(delays[min(attempt, len(delays) - 1)])
+                    continue
+                return None, "lookup_failed"
+
+        return None, "lookup_failed"
 
     async def run(
         self,
@@ -56,6 +83,8 @@ class WhoisTool(BaseTool):
                     val = item.get("ip") or item.get("value") or ""
                 elif t == "domain":
                     val = item.get("domain") or item.get("host") or item.get("value") or ""
+                elif t == "asn":
+                    val = item.get("asn") or item.get("value") or ""
                 else:
                     continue
                 val = val.strip()
@@ -80,20 +109,35 @@ class WhoisTool(BaseTool):
                 pass  # not an IP — always include
             deduped.append(t)
 
-        binary_available = True
+        errors: list[str] = []
+        binary_missing = False
         for q in deduped:
-            raw = await self._whois_lookup(q)
-            if raw is None:
-                binary_available = False
+            raw, err = await self._whois_lookup(q)
+            if err == "binary_not_found":
+                binary_missing = True
                 break
+            if err == "timeout":
+                errors.append(f"whois timeout for {q}")
+                continue
+            if err == "lookup_failed":
+                errors.append(f"whois lookup failed for {q}")
+                continue
+            if raw is None:
+                continue
             parsed = self._parse_whois(raw, q)
             # Only emit if we got meaningful data
-            if parsed.get("org") or parsed.get("registrar") or parsed.get("creation_date"):
+            if (
+                parsed.get("org")
+                or parsed.get("registrar")
+                or parsed.get("creation_date")
+                or parsed.get("asn_name")
+                or parsed.get("netname")
+            ):
                 items.append(parsed)
                 if on_result:
                     await on_result(parsed)
 
-        if not binary_available:
+        if binary_missing:
             return ToolResult(
                 tool=self.name,
                 error="whois binary not found",
@@ -103,11 +147,15 @@ class WhoisTool(BaseTool):
         return ToolResult(
             tool=self.name,
             items=items,
+            error='; '.join(errors) if errors else None,
             duration_s=time.monotonic() - start,
         )
 
     def _parse_whois(self, raw: str, domain: str = "") -> dict[str, Any]:
-        """Extract key fields from whois output using regex."""
+        """Extract key fields from whois output using regex.
+
+        `domain` may actually be a domain, IP, or ASN query string.
+        """
 
         def _find(patterns: list[str]) -> str:
             for pat in patterns:
@@ -135,6 +183,7 @@ class WhoisTool(BaseTool):
             r"created:\s*(.+)",
             r"Registered on:\s*(.+)",
             r"Domain Registration Date:\s*(.+)",
+            r"RegDate:\s*(.+)",
         ])
         expiration_date = _find([
             r"Registry Expiry Date:\s*(.+)",
@@ -152,26 +201,49 @@ class WhoisTool(BaseTool):
         ])
         org = _find([
             r"Registrant Organization:\s*(.+)",
+            r"OrgName:\s*(.+)",
             r"org-name:\s*(.+)",
             r"org:\s*(.+)",
             r"Organisation:\s*(.+)",
             r"Registrant:\s*(.+)",
+            r"descr:\s*(.+)",
+        ])
+        asn_name = _find([
+            r"ASName:\s*(.+)",
+            r"as-name:\s*(.+)",
+        ])
+        netname = _find([
+            r"NetName:\s*(.+)",
+            r"netname:\s*(.+)",
+        ])
+        prefixes = _find_all([
+            r"Route:\s*(.+)",
+            r"route6:\s*(.+)",
+            r"CIDR:\s*(.+)",
+            r"inetnum:\s*(.+)",
+            r"inet6num:\s*(.+)",
         ])
 
-        # Use "ip" key if the target looks like an IP address
+        # Tag original query kind for downstream use
         import re as _re
+        is_asn = bool(_re.match(r'^AS\d+$', domain.strip(), _re.IGNORECASE))
         is_ip = bool(_re.match(r'^\d{1,3}(\.\d{1,3}){3}$|^[0-9a-fA-F:]+:[0-9a-fA-F:]+$', domain))
         item: dict[str, Any] = {
             "_type": "whois",
             "value": domain,
             "registrar": registrar,
             "org": org,
+            "asn_name": asn_name,
+            "netname": netname,
+            "prefixes": ", ".join(prefixes[:12]),
             "creation_date": creation_date[:10] if creation_date else "",
             "expiration_date": expiration_date[:10] if expiration_date else "",
             "name_servers": ", ".join(name_servers[:4]),
             "emails": ", ".join(emails[:3]),
         }
-        if is_ip:
+        if is_asn:
+            item["asn"] = domain.upper()
+        elif is_ip:
             item["ip"] = domain
         else:
             item["domain"] = domain

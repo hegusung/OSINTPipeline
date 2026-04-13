@@ -47,17 +47,32 @@ async def _build_payload(
     target: str,
     context_snapshot: dict[str, Any],
 ) -> bytes:
+    # Collect all API key setting names declared by all tools
+    from tools import REGISTRY
+    all_api_key_names: set[str] = set()
+    for tool in REGISTRY.values():
+        for entry in getattr(tool, "api_keys", []):
+            if entry.get("key"):
+                all_api_key_names.add(entry["key"])
+
+    # Also include the legacy hardcoded keys
+    all_api_key_names.update([
+        "SHODAN_API_KEY", "SERPAPI_KEY", "HUNTER_API_KEY",
+        "GITHUB_TOKEN", "LEAKIX_API_KEY",
+    ])
+
+    # Fetch all values (skip empty ones to keep payload lean)
+    env: dict[str, str] = {}
+    for key in all_api_key_names:
+        value = await settings_cache.get(key)
+        if value:
+            env[key] = value
+
     return json.dumps({
         "tool":    tool_name,
         "target":  target,
         "context": context_snapshot,
-        "env": {
-            "SHODAN_API_KEY": await settings_cache.get("SHODAN_API_KEY"),
-            "SERPAPI_KEY":    await settings_cache.get("SERPAPI_KEY"),
-            "HUNTER_API_KEY": await settings_cache.get("HUNTER_API_KEY"),
-            "GITHUB_TOKEN":   await settings_cache.get("GITHUB_TOKEN"),
-            "LEAKIX_API_KEY": await settings_cache.get("LEAKIX_API_KEY"),
-        },
+        "env":     env,
     }).encode()
 
 
